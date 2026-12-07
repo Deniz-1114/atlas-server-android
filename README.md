@@ -24,7 +24,7 @@ When bound to `http://<device-ip>:8085`:
 | Endpoint | Purpose |
 | --- | --- |
 | `http://<ip>:8085` | External Server URL for **Atlas** (`atlas-android`) |
-| `http://<ip>:8085/` | Built-in Anthology Web UI |
+| `http://<ip>:8085/` | Built-in Atlas Web UI |
 | `http://<ip>:8085/dav/` | WebDAV root (Kodi, Infuse, Nova, VidHub) |
 | `http://<ip>:8085/playlist.m3u` | VOD M3U playlist (VLC & M3U players) |
 | `http://<ip>:8085/live.m3u` | Live TV M3U playlist |
