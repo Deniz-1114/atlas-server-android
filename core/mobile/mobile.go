@@ -3,6 +3,8 @@ package mobile
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"anthology-dav/live"
 	"anthology-dav/server"
 )
 
@@ -223,4 +226,44 @@ func AppendLog(message string) {
 	}
 	ensureLogHook()
 	log.Printf("[SERVICE] %s", msg)
+}
+
+// ConfigureExtraSources persists and activates extra M3U playlist settings (JSON-encoded live.ExtraSourcesConfig).
+func ConfigureExtraSources(dataDir string, configJSON string) error {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	var cfg live.ExtraSourcesConfig
+	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
+		return fmt.Errorf("invalid extra sources config: %w", err)
+	}
+	return live.SetExtraSourcesConfig(cfg)
+}
+
+// ReloadLiveCatalog forces a fresh fetch/merge of the base catalog and all enabled extra M3U sources,
+// returning a JSON-encoded live.CatalogStats snapshot.
+func ReloadLiveCatalog(dataDir string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+	defer cancel()
+	_, stats := live.ReloadChannels(ctx)
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetExtraSourcesStats returns the most recent live.CatalogStats snapshot encoded as JSON.
+func GetExtraSourcesStats() string {
+	stats := live.GetCatalogStats()
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
 }

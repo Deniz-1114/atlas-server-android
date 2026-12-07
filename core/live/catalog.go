@@ -256,24 +256,46 @@ type catalogCache struct {
 
 var globalCatalog = &catalogCache{}
 
-// GetChannels returns all Live TV channels from Anthology's canli.m3u (cached 5m, with embedded fallback).
+// InvalidateCatalogCache clears the cached live TV channel catalog and bumps the stream-resolver cache epoch.
+func InvalidateCatalogCache() {
+	globalCatalog.mu.Lock()
+	globalCatalog.channels = nil
+	globalCatalog.fetched = time.Time{}
+	globalCatalog.mu.Unlock()
+	bumpLiveCacheEpoch()
+}
+
+// GetChannels returns all Live TV channels from Anthology's canli.m3u merged with configured extra M3U sources.
 func GetChannels(ctx context.Context) []Channel {
-	globalCatalog.mu.RLock()
-	if len(globalCatalog.channels) > 0 && time.Since(globalCatalog.fetched) < catalogTTL {
-		out := make([]Channel, len(globalCatalog.channels))
-		copy(out, globalCatalog.channels)
+	channels, _ := getChannelsInternal(ctx, false)
+	return channels
+}
+
+// ReloadChannels forces a fresh reload of the base catalog and all enabled extra M3U sources.
+func ReloadChannels(ctx context.Context) ([]Channel, CatalogStats) {
+	bumpLiveCacheEpoch()
+	return getChannelsInternal(ctx, true)
+}
+
+func getChannelsInternal(ctx context.Context, forceRefresh bool) ([]Channel, CatalogStats) {
+	if !forceRefresh {
+		globalCatalog.mu.RLock()
+		if len(globalCatalog.channels) > 0 && time.Since(globalCatalog.fetched) < catalogTTL {
+			out := make([]Channel, len(globalCatalog.channels))
+			copy(out, globalCatalog.channels)
+			globalCatalog.mu.RUnlock()
+			return out, GetCatalogStats()
+		}
 		globalCatalog.mu.RUnlock()
-		return out
 	}
-	globalCatalog.mu.RUnlock()
 
 	globalCatalog.mu.Lock()
 	defer globalCatalog.mu.Unlock()
 
-	if len(globalCatalog.channels) > 0 && time.Since(globalCatalog.fetched) < catalogTTL {
+	if !forceRefresh && len(globalCatalog.channels) > 0 && time.Since(globalCatalog.fetched) < catalogTTL {
 		out := make([]Channel, len(globalCatalog.channels))
 		copy(out, globalCatalog.channels)
-		return out
+		return out, GetCatalogStats()
 	}
 
 	var rawM3U string
@@ -314,14 +336,15 @@ func GetChannels(ctx context.Context) []Channel {
 	}
 
 	parsed := ParseM3U(rawM3U)
-	if len(parsed) > 0 {
-		globalCatalog.channels = parsed
+	merged, stats := mergeConfiguredExtraSources(ctx, parsed, forceRefresh)
+	if len(merged) > 0 {
+		globalCatalog.channels = merged
 		globalCatalog.fetched = time.Now()
 	}
 
 	out := make([]Channel, len(globalCatalog.channels))
 	copy(out, globalCatalog.channels)
-	return out
+	return out, stats
 }
 
 // FindChannel finds a channel by ID (e.g. "tv:TRT1.tr"), CleanKey, or name.

@@ -82,6 +82,7 @@ func Start(opts Options) (*Instance, error) {
 			cfg.LibraryPath = filepath.Join(opts.DataDir, "library.json")
 		}
 		live.SetEPGCacheDir(filepath.Join(opts.DataDir, "epg"))
+		live.SetDataDir(opts.DataDir)
 	}
 	if opts.WatchlistPath != "" {
 		cfg.WatchlistPath = opts.WatchlistPath
@@ -239,6 +240,7 @@ func Start(opts Options) (*Instance, error) {
 		all := providers.All()
 		libCount := len(config.Library().All())
 		liveCount := len(live.GetChannels(r.Context()))
+		liveStats := live.GetCatalogStats()
 		lan := config.DetectLANAddresses(cfg.Port)
 		var provList []map[string]string
 		for _, p := range all {
@@ -250,18 +252,21 @@ func Start(opts Options) (*Instance, error) {
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":              "ok",
-			"provider_count":      len(all),
-			"library_count":       libCount,
-			"live_channels_count": liveCount,
-			"webdav_url":          lan.PrimaryURL + "/dav/",
-			"live_webdav_url":     lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
-			"playlist_url":        lan.PrimaryURL + "/playlist.m3u",
-			"live_playlist_url":   lan.PrimaryURL + "/live.m3u",
-			"epg_url":             lan.PrimaryURL + "/guide.xml.gz",
-			"web_ui_url":          lan.PrimaryURL + "/",
-			"lan":                 lan,
-			"providers":           provList,
+			"status":                     "ok",
+			"provider_count":             len(all),
+			"library_count":              libCount,
+			"live_channels_count":        liveCount,
+			"extra_backups_count":        liveStats.ExtraBackups,
+			"extra_channels_count":       liveStats.ExtraChannels,
+			"active_extra_sources_count": liveStats.ActiveSources,
+			"webdav_url":                 lan.PrimaryURL + "/dav/",
+			"live_webdav_url":            lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
+			"playlist_url":               lan.PrimaryURL + "/playlist.m3u",
+			"live_playlist_url":          lan.PrimaryURL + "/live.m3u",
+			"epg_url":                    lan.PrimaryURL + "/guide.xml.gz",
+			"web_ui_url":                 lan.PrimaryURL + "/",
+			"lan":                        lan,
+			"providers":                  provList,
 		})
 	})
 
@@ -338,7 +343,11 @@ func Start(opts Options) (*Instance, error) {
 	log.Printf("XMLTV EPG Guide:      %s/guide.xml.gz", lan.PrimaryURL)
 	log.Printf("Registered Providers: %d", providers.Count())
 	log.Printf("Library Items Count:  %d", len(config.Library().All()))
-	log.Printf("Live TV Channels:     %d", len(live.GetChannels(context.Background())))
+	logCtx, logCancel := context.WithTimeout(context.Background(), 6*time.Second)
+	startupChannels := live.GetChannels(logCtx)
+	logCancel()
+	startupStats := live.GetCatalogStats()
+	log.Printf("Live TV Channels:     %d (base: %d, +%d extra, +%d backup mirrors)", len(startupChannels), startupStats.BaseChannels, startupStats.ExtraChannels, startupStats.ExtraBackups)
 	log.Printf("================================================================")
 
 	go func() {

@@ -4,6 +4,7 @@
 
     <!-- Tabs -->
     <string name="tab_status">Status</string>
+    <string name="tab_streams">Streams</string>
     <string name="tab_settings">Settings</string>
     <string name="tab_logs">Logs</string>
 
@@ -47,6 +48,42 @@
     <string name="stats_title">Engine Health</string>
     <string name="stats_waiting">Waiting for health check…</string>
     <string name="stats_offline">Start the server to check provider &amp; channel status.</string>
+    <string name="stats_extra_summary">+%1$d backup mirrors • +%2$d extra channels</string>
+    <string name="stats_manage_streams">Manage</string>
+
+    <!-- Streams Tab -->
+    <string name="streams_overview_title">Live Channel Streams</string>
+    <string name="streams_overview_desc">Merge public free-to-air backups and your own M3U playlists into the live catalog without restarting the server.</string>
+    <string name="streams_stat_base">Base</string>
+    <string name="streams_stat_mirrors">+Mirrors</string>
+    <string name="streams_stat_extra">+Channels</string>
+    <string name="streams_refresh">Refresh Playlists</string>
+    <string name="streams_refreshing">Refreshing…</string>
+    <string name="streams_refreshed">Catalog refreshed: +%1$d mirrors, +%2$d channels.</string>
+    <string name="streams_include_new_title">Add unmatched new channels</string>
+    <string name="streams_include_new_desc">Include channels from extra playlists that are not already in the base catalog. Turn off to attach backups only.</string>
+    <string name="streams_builtins_title">Public Free-to-Air Playlists</string>
+    <string name="streams_builtins_desc">Curated open-source FTA lists plus built-in official broadcaster CDN mirrors (TRT, Kanal D, ATV, CBC Sport, and more).</string>
+    <string name="streams_custom_title">Custom M3U Playlists</string>
+    <string name="streams_custom_desc">Add remote M3U/M3U8 URLs or import a local .m3u file from your device.</string>
+    <string name="streams_name_label">Label (optional)</string>
+    <string name="streams_url_label">Playlist URL (http:// or https://)</string>
+    <string name="streams_add_url">Add URL</string>
+    <string name="streams_import_file">Import .m3u</string>
+    <string name="streams_empty_custom">No custom playlists added yet.</string>
+    <string name="streams_result_ok">+%1$d mirrors • +%2$d channels</string>
+    <string name="streams_result_cached">Cached</string>
+    <string name="streams_result_error">Error: %1$s</string>
+    <string name="streams_url_invalid">Enter a valid http:// or https:// playlist URL.</string>
+    <string name="streams_url_duplicate">This playlist URL is already added.</string>
+    <string name="streams_added">Added playlist: %1$s</string>
+    <string name="streams_removed">Removed playlist: %1$s</string>
+    <string name="streams_remove_cd">Remove playlist</string>
+    <string name="streams_import_invalid">Selected file does not contain valid #EXTINF M3U entries.</string>
+    <string name="streams_import_too_large">Playlist file is larger than 6 MB.</string>
+    <string name="streams_import_failed">Could not import file: %1$s</string>
+    <string name="streams_kind_file">Local file • %1$s</string>
+    <string name="streams_note">Extra streams appear as selectable backup sources inside Atlas, /api/live/sources, /live.m3u, and /dav/Canli_TV/.</string>
 
     <!-- Network & Endpoints -->
     <string name="endpoints_title">Addresses &amp; Endpoints</string>
