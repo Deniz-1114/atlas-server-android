@@ -1,0 +1,1652 @@
+package app.atlas.server.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.atlas.server.AtlasServerApp
+import app.atlas.server.BuildConfig
+import app.atlas.server.R
+import app.atlas.server.data.NetworkAddress
+import app.atlas.server.data.NetworkKind
+import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.ServerHealth
+import app.atlas.server.data.ServerPhase
+import app.atlas.server.data.ServerSettings
+import app.atlas.server.data.ServerStatus
+import app.atlas.server.data.formatUptime
+import app.atlas.server.data.generateSecurePassword
+import app.atlas.server.data.isValidLanCredentials
+import app.atlas.server.data.parsePort
+import app.atlas.server.service.AtlasServerService
+import app.atlas.server.ui.components.ActionPillButton
+import app.atlas.server.ui.components.ButtonVariant
+import app.atlas.server.ui.components.SelectableChip
+import app.atlas.server.ui.components.ServerCard
+import app.atlas.server.ui.components.SettingToggleRow
+import app.atlas.server.ui.components.SmallIconButton
+import app.atlas.server.ui.components.StatusBadge
+import app.atlas.server.ui.theme.AtlasShapes
+import app.atlas.server.ui.theme.AtlasThemeTokens
+import app.atlas.server.ui.theme.isTvDevice
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class ServerTab {
+    STATUS,
+    SETTINGS,
+    LOGS
+}
+
+private data class EndpointItem(
+    val titleRes: Int,
+    val descRes: Int,
+    val path: String,
+    val openable: Boolean = false,
+    val shareable: Boolean = false
+)
+
+private val SERVER_ENDPOINTS = listOf(
+    EndpointItem(R.string.ep_server_url, R.string.ep_server_desc, "", shareable = true),
+    EndpointItem(R.string.ep_web_ui, R.string.ep_web_desc, "/", openable = true),
+    EndpointItem(R.string.ep_webdav, R.string.ep_webdav_desc, "/dav/"),
+    EndpointItem(R.string.ep_playlist, R.string.ep_playlist_desc, "/playlist.m3u"),
+    EndpointItem(R.string.ep_live_playlist, R.string.ep_live_desc, "/live.m3u"),
+    EndpointItem(R.string.ep_epg, R.string.ep_epg_desc, "/guide.xml.gz"),
+    EndpointItem(R.string.ep_health, R.string.ep_health_desc, "/health", openable = true)
+)
+
+@Composable
+fun AtlasServerScreen() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val app = AtlasServerApp.instance
+    val colors = AtlasThemeTokens.colors
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val isTv = remember { isTvDevice(context) }
+
+    val settings by app.settings.settingsFlow.collectAsState(initial = ServerSettings())
+    val status by AtlasServerService.state.collectAsState()
+
+    var activeTab by remember { mutableStateOf(ServerTab.STATUS) }
+    var health by remember { mutableStateOf<ServerHealth?>(null) }
+    var refreshingHealth by remember { mutableStateOf(false) }
+    var uptimeSeconds by remember { mutableLongStateOf(0L) }
+    var addresses by remember { mutableStateOf<List<NetworkAddress>>(emptyList()) }
+    var selectedIp by remember { mutableStateOf<String?>(null) }
+    var logsText by remember { mutableStateOf("") }
+    var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String, feedback: String? = null) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        showMessage(feedback ?: context.getString(R.string.copied_label, text))
+    }
+
+    fun refreshAddresses(extraIps: List<String> = health?.lan?.allIps.orEmpty()) {
+        val activePort = if (status.isRunning) status.port else settings.port
+        val includeLan = if (status.isRunning) status.isLanBound else settings.bindLan
+        val list = NetworkUtils.collectAddresses(
+            port = activePort,
+            includeLan = includeLan,
+            extraIps = extraIps
+        )
+        addresses = list
+        if (selectedIp == null || list.none { it.ip == selectedIp }) {
+            selectedIp = list.firstOrNull()?.ip
+        }
+    }
+
+    suspend fun refreshHealthNow() {
+        if (!status.isRunning) {
+            health = null
+            refreshAddresses(emptyList())
+            return
+        }
+        refreshingHealth = true
+        val fetched = runCatching { app.healthClient.fetchLocalHealth(status.port) }.getOrNull()
+        if (fetched != null) {
+            health = fetched
+            refreshAddresses(fetched.lan?.allIps.orEmpty())
+        } else {
+            refreshAddresses()
+        }
+        refreshingHealth = false
+    }
+
+    // Re-check battery optimization status & network interfaces whenever returning to foreground.
+    DisposableEffect(lifecycleOwner, status.phase, status.host, status.port, settings.port, settings.bindLan) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryUnrestricted = isIgnoringBatteryOptimizations(context)
+                refreshAddresses()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Update address preview whenever bind mode or port changes.
+    LaunchedEffect(status.phase, status.host, status.port, settings.bindLan, settings.port) {
+        refreshAddresses()
+    }
+
+    // Poll /health shortly after start and gently every 20 seconds while running.
+    LaunchedEffect(status.phase, status.port) {
+        if (!status.isRunning) {
+            health = null
+            uptimeSeconds = 0L
+            return@LaunchedEffect
+        }
+        delay(250L)
+        refreshHealthNow()
+        while (true) {
+            delay(20_000L)
+            refreshHealthNow()
+        }
+    }
+
+    // Tick uptime every second while server is running.
+    LaunchedEffect(status.phase) {
+        if (!status.isRunning) {
+            uptimeSeconds = 0L
+            return@LaunchedEffect
+        }
+        while (true) {
+            uptimeSeconds = AtlasServerService.getUptimeSeconds()
+            delay(1_000L)
+        }
+    }
+
+    // Poll logs while the Logs tab is visible.
+    LaunchedEffect(activeTab, status.phase) {
+        if (activeTab != ServerTab.LOGS) return@LaunchedEffect
+        logsText = AtlasServerService.getLogsSnapshot()
+        while (true) {
+            delay(1_500L)
+            logsText = AtlasServerService.getLogsSnapshot()
+        }
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = colors.surfaceVariant,
+                    contentColor = colors.textPrimary,
+                    shape = AtlasShapes.Control
+                )
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    ) { innerPadding ->
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .padding(innerPadding)
+                .safeDrawingPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                TopHeaderBar(
+                    status = status,
+                    isDark = settings.themeMode != "light",
+                    onToggleTheme = {
+                        val next = if (settings.themeMode == "light") "dark" else "light"
+                        scope.launch { app.settings.updateThemeMode(next) }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                TabBar(
+                    activeTab = activeTab,
+                    onSelectTab = { activeTab = it }
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                when (activeTab) {
+                    ServerTab.STATUS -> StatusTabContent(
+                        status = status,
+                        settings = settings,
+                        health = health,
+                        refreshingHealth = refreshingHealth,
+                        uptimeSeconds = uptimeSeconds,
+                        addresses = addresses,
+                        selectedIp = selectedIp,
+                        isTv = isTv,
+                        onSelectIp = { selectedIp = it },
+                        onStart = { AtlasServerService.start(context) },
+                        onStop = { AtlasServerService.stop(context) },
+                        onRestart = { AtlasServerService.restart(context) },
+                        onRefresh = { scope.launch { refreshHealthNow() } },
+                        onCopy = { label, url -> copyToClipboard(label, url) },
+                        onShare = { url -> shareServerUrl(context, url) },
+                        onOpenBrowser = { url ->
+                            val opened = openInBrowser(context, url)
+                            if (!opened) {
+                                showMessage(context.getString(R.string.browser_unavailable, url))
+                            }
+                        },
+                        onGoToAuthSettings = { activeTab = ServerTab.SETTINGS }
+                    )
+
+                    ServerTab.SETTINGS -> SettingsTabContent(
+                        settings = settings,
+                        status = status,
+                        batteryUnrestricted = batteryUnrestricted,
+                        dataDir = context.filesDir.absolutePath,
+                        onSaveNetwork = { bindLan, port ->
+                            scope.launch {
+                                app.settings.updateNetwork(bindLan, port)
+                                if (status.isRunning) {
+                                    AtlasServerService.restart(context)
+                                }
+                                showMessage(context.getString(R.string.settings_network_saved))
+                            }
+                        },
+                        onToggleAuth = { enabled ->
+                            if (enabled && !settings.hasValidCredentials) {
+                                showMessage(context.getString(R.string.settings_auth_need_creds))
+                            } else {
+                                scope.launch {
+                                    app.settings.updateAuthEnabled(enabled)
+                                    if (status.isRunning && settings.bindLan) {
+                                        AtlasServerService.restart(context)
+                                    }
+                                }
+                            }
+                        },
+                        onSaveCredentials = { user, pass, autoEnable ->
+                            scope.launch {
+                                app.settings.updateCredentials(
+                                    username = user,
+                                    password = pass,
+                                    enableAuth = if (autoEnable) true else null
+                                )
+                                if (status.isRunning && settings.bindLan) {
+                                    AtlasServerService.restart(context)
+                                }
+                                showMessage(context.getString(R.string.settings_auth_saved))
+                            }
+                        },
+                        onToggleAutoStart = { enabled ->
+                            scope.launch { app.settings.updateAutoStartOnLaunch(enabled) }
+                        },
+                        onToggleBoot = { enabled ->
+                            scope.launch { app.settings.updateStartOnBoot(enabled) }
+                        },
+                        onToggleKeepAwake = { enabled ->
+                            scope.launch {
+                                app.settings.updateKeepAwake(enabled)
+                                if (status.isRunning) {
+                                    AtlasServerService.start(context)
+                                }
+                            }
+                        },
+                        onOpenBatterySettings = {
+                            val opened = openBatterySettings(context)
+                            if (!opened) {
+                                showMessage(context.getString(R.string.settings_unavailable))
+                            }
+                        },
+                        onSelectTheme = { mode ->
+                            scope.launch { app.settings.updateThemeMode(mode) }
+                        },
+                        onSelectPalette = { palette ->
+                            scope.launch { app.settings.updateColorPalette(palette) }
+                        },
+                        onCopyText = { label, value -> copyToClipboard(label, value) },
+                        onNotify = ::showMessage
+                    )
+
+                    ServerTab.LOGS -> LogsTabContent(
+                        logsText = logsText,
+                        onCopyLogs = {
+                            if (logsText.isNotBlank()) {
+                                copyToClipboard(
+                                    label = "Atlas Server Logs",
+                                    text = logsText,
+                                    feedback = context.getString(R.string.logs_copied)
+                                )
+                            }
+                        },
+                        onClearLogs = {
+                            AtlasServerService.clearLogs()
+                            logsText = ""
+                            showMessage(context.getString(R.string.logs_cleared))
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopHeaderBar(
+    status: ServerStatus,
+    isDark: Boolean,
+    onToggleTheme: () -> Unit
+) {
+    val colors = AtlasThemeTokens.colors
+    val (pillLabel, pillColor) = when (status.phase) {
+        ServerPhase.RUNNING -> stringResource(R.string.status_online) to colors.success
+        ServerPhase.STARTING -> stringResource(R.string.status_starting) to colors.gold
+        ServerPhase.STOPPING -> stringResource(R.string.status_stopping) to colors.gold
+        ServerPhase.ERROR -> stringResource(R.string.status_error) to colors.error
+        ServerPhase.STOPPED -> stringResource(R.string.status_stopped) to colors.textSecondary
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.atlas_logo),
+            contentDescription = stringResource(R.string.app_name),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Text(
+                    text = "Atlas",
+                    color = colors.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Surface(
+                    shape = AtlasShapes.Pill,
+                    color = colors.accent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = stringResource(R.string.server_badge),
+                        color = colors.accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                color = colors.textSecondary,
+                fontSize = 11.sp
+            )
+        }
+        StatusBadge(label = pillLabel, tint = pillColor, dot = true)
+        Spacer(modifier = Modifier.width(8.dp))
+        SmallIconButton(
+            icon = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            contentDescription = stringResource(R.string.toggle_theme_cd),
+            onClick = onToggleTheme
+        )
+    }
+}
+
+@Composable
+private fun TabBar(
+    activeTab: ServerTab,
+    onSelectTab: (ServerTab) -> Unit
+) {
+    val colors = AtlasThemeTokens.colors
+    Surface(
+        shape = AtlasShapes.Card,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.cardBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(5.dp)
+        ) {
+            SelectableChip(
+                label = stringResource(R.string.tab_status),
+                icon = Icons.Rounded.Dns,
+                selected = activeTab == ServerTab.STATUS,
+                onClick = { onSelectTab(ServerTab.STATUS) },
+                modifier = Modifier.weight(1f)
+            )
+            SelectableChip(
+                label = stringResource(R.string.tab_settings),
+                icon = Icons.Rounded.Tune,
+                selected = activeTab == ServerTab.SETTINGS,
+                onClick = { onSelectTab(ServerTab.SETTINGS) },
+                modifier = Modifier.weight(1f)
+            )
+            SelectableChip(
+                label = stringResource(R.string.tab_logs),
+                icon = Icons.Rounded.Terminal,
+                selected = activeTab == ServerTab.LOGS,
+                onClick = { onSelectTab(ServerTab.LOGS) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatusTabContent(
+    status: ServerStatus,
+    settings: ServerSettings,
+    health: ServerHealth?,
+    refreshingHealth: Boolean,
+    uptimeSeconds: Long,
+    addresses: List<NetworkAddress>,
+    selectedIp: String?,
+    isTv: Boolean,
+    onSelectIp: (String) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onRestart: () -> Unit,
+    onRefresh: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onShare: (String) -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    onGoToAuthSettings: () -> Unit
+) {
+    val colors = AtlasThemeTokens.colors
+    val pulseTransition = rememberInfiniteTransition(label = "onlinePulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+
+    val activeAddr = addresses.firstOrNull { it.ip == selectedIp } ?: addresses.firstOrNull()
+    val activeBaseUrl = activeAddr?.url ?: "http://127.0.0.1:${settings.port}"
+    val displayHost = if (status.isRunning || status.isBusy) status.host else settings.bindHost
+    val displayPort = if (status.isRunning || status.isBusy) status.port else settings.port
+
+    val indicatorColor = when (status.phase) {
+        ServerPhase.RUNNING -> colors.success
+        ServerPhase.STARTING, ServerPhase.STOPPING -> colors.gold
+        ServerPhase.ERROR -> colors.error
+        ServerPhase.STOPPED -> colors.textSecondary
+    }
+    val heroTitle = when (status.phase) {
+        ServerPhase.RUNNING -> stringResource(R.string.hero_running)
+        ServerPhase.STARTING -> stringResource(R.string.hero_starting)
+        ServerPhase.STOPPING -> stringResource(R.string.hero_stopping)
+        ServerPhase.ERROR -> stringResource(R.string.hero_error)
+        ServerPhase.STOPPED -> stringResource(R.string.hero_stopped)
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 20.dp)
+    ) {
+        // 1. Hero Server Control Card
+        ServerCard(
+            borderColor = when (status.phase) {
+                ServerPhase.RUNNING -> colors.success.copy(alpha = 0.45f)
+                ServerPhase.ERROR -> colors.error.copy(alpha = 0.55f)
+                else -> colors.cardBorder
+            },
+            borderWidth = if (status.isRunning || status.phase == ServerPhase.ERROR) 1.5.dp else 1.dp
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    if (status.isRunning) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(colors.success.copy(alpha = 0.18f * pulseAlpha))
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(indicatorColor.copy(alpha = 0.18f))
+                    ) {
+                        if (status.isBusy) {
+                            CircularProgressIndicator(
+                                color = indicatorColor,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(indicatorColor)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = heroTitle,
+                        color = colors.textPrimary,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "$displayHost:$displayPort",
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val lanBound = if (status.isRunning) status.isLanBound else settings.bindLan
+                val authActive = if (status.isRunning) status.authActive else settings.effectiveAuthActive
+                when {
+                    !lanBound -> StatusBadge(
+                        label = stringResource(R.string.badge_local_only),
+                        tint = colors.sky,
+                        icon = Icons.Rounded.Computer
+                    )
+                    authActive -> StatusBadge(
+                        label = stringResource(R.string.badge_auth_on),
+                        tint = colors.success,
+                        icon = Icons.Rounded.Lock
+                    )
+                    else -> StatusBadge(
+                        label = stringResource(R.string.badge_open_lan),
+                        tint = colors.gold,
+                        icon = Icons.Rounded.LockOpen
+                    )
+                }
+                if (status.isRunning) {
+                    StatusBadge(
+                        label = stringResource(R.string.badge_uptime, formatUptime(uptimeSeconds)),
+                        tint = colors.sky
+                    )
+                    if (status.keepAwakeActive) {
+                        StatusBadge(
+                            label = stringResource(R.string.badge_awake),
+                            tint = colors.accent,
+                            icon = Icons.Rounded.Shield
+                        )
+                    }
+                }
+            }
+
+            if (status.error != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = AtlasShapes.Control,
+                    color = colors.error.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = colors.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = status.error,
+                            color = colors.error,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (status.isRunning) {
+                    ActionPillButton(
+                        text = stringResource(R.string.action_stop),
+                        icon = Icons.Rounded.Stop,
+                        variant = ButtonVariant.DANGER,
+                        enabled = !status.isBusy,
+                        onClick = onStop,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ActionPillButton(
+                        text = stringResource(R.string.action_restart),
+                        icon = Icons.Rounded.RestartAlt,
+                        variant = ButtonVariant.SECONDARY,
+                        enabled = !status.isBusy,
+                        onClick = onRestart,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    ActionPillButton(
+                        text = stringResource(R.string.action_start),
+                        icon = Icons.Rounded.PlayArrow,
+                        variant = ButtonVariant.PRIMARY,
+                        enabled = !status.isBusy,
+                        onClick = onStart,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // 2. Engine Health / Stats Card
+        ServerCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.stats_title),
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (refreshingHealth) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    SmallIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.action_refresh),
+                        enabled = status.isRunning,
+                        onClick = onRefresh,
+                        size = 32.dp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                StatTile(
+                    label = stringResource(R.string.stat_providers),
+                    value = if (status.isRunning && health != null) health.providerCount.toString() else "—",
+                    accent = colors.accent,
+                    modifier = Modifier.weight(1f)
+                )
+                StatTile(
+                    label = stringResource(R.string.stat_live_channels),
+                    value = if (status.isRunning && health != null) health.liveChannelsCount.toString() else "—",
+                    accent = colors.sky,
+                    modifier = Modifier.weight(1f)
+                )
+                StatTile(
+                    label = stringResource(R.string.stat_library),
+                    value = if (status.isRunning && health != null) health.libraryCount.toString() else "—",
+                    accent = colors.success,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (!status.isRunning) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.stats_offline),
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            } else if (health == null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.stats_waiting),
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        // 3. Addresses & Endpoints Card
+        ServerCard {
+            Text(
+                text = stringResource(R.string.endpoints_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(
+                    if (status.isRunning) R.string.endpoints_subtitle_running
+                    else R.string.endpoints_subtitle_stopped
+                ),
+                color = colors.textSecondary,
+                fontSize = 12.sp
+            )
+
+            if (status.isRunning && status.isLanBound && !status.authActive) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = AtlasShapes.Control,
+                    color = colors.gold.copy(alpha = 0.11f),
+                    border = BorderStroke(1.dp, colors.gold.copy(alpha = 0.34f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = colors.gold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.open_lan_tip),
+                            color = colors.textPrimary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SelectableChip(
+                            label = stringResource(R.string.configure_auth_action),
+                            selected = false,
+                            onClick = onGoToAuthSettings
+                        )
+                    }
+                }
+            }
+
+            if (addresses.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    addresses.forEach { addr ->
+                        val kindLabel = networkKindLabel(addr.kind)
+                        SelectableChip(
+                            label = "$kindLabel • ${addr.ip}",
+                            icon = networkKindIcon(addr.kind),
+                            selected = addr.ip == activeAddr?.ip,
+                            onClick = { onSelectIp(addr.ip) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (status.isRunning) 1f else 0.6f)
+            ) {
+                SERVER_ENDPOINTS.forEachIndexed { index, item ->
+                    val fullUrl = activeBaseUrl + item.path
+                    val title = stringResource(item.titleRes)
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = colors.cardBorder.copy(alpha = 0.5f),
+                            thickness = 0.75.dp,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = fullUrl,
+                                color = colors.sky,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = stringResource(item.descRes),
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (item.shareable && !isTv) {
+                            SmallIconButton(
+                                icon = Icons.Rounded.Share,
+                                contentDescription = stringResource(R.string.action_share),
+                                onClick = { onShare(fullUrl) },
+                                size = 34.dp
+                            )
+                        }
+                        if (item.openable && status.isRunning) {
+                            SmallIconButton(
+                                icon = Icons.Rounded.OpenInBrowser,
+                                contentDescription = stringResource(R.string.action_open),
+                                onClick = { onOpenBrowser(fullUrl) },
+                                size = 34.dp
+                            )
+                        }
+                        SmallIconButton(
+                            icon = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.action_copy),
+                            onClick = { onCopy(title, fullUrl) },
+                            size = 34.dp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = AtlasThemeTokens.colors
+    Surface(
+        shape = AtlasShapes.Tile,
+        color = colors.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.7f)),
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = value,
+                color = accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsTabContent(
+    settings: ServerSettings,
+    status: ServerStatus,
+    batteryUnrestricted: Boolean,
+    dataDir: String,
+    onSaveNetwork: (Boolean, Int) -> Unit,
+    onToggleAuth: (Boolean) -> Unit,
+    onSaveCredentials: (String, String, Boolean) -> Unit,
+    onToggleAutoStart: (Boolean) -> Unit,
+    onToggleBoot: (Boolean) -> Unit,
+    onToggleKeepAwake: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onSelectTheme: (String) -> Unit,
+    onSelectPalette: (String) -> Unit,
+    onCopyText: (String, String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = AtlasThemeTokens.colors
+
+    var bindLanDraft by remember(settings.bindLan) { mutableStateOf(settings.bindLan) }
+    var portInput by remember(settings.port) { mutableStateOf(settings.port.toString()) }
+    var usernameInput by remember(settings.lanUsername) { mutableStateOf(settings.lanUsername) }
+    var passwordInput by remember(settings.lanPassword) { mutableStateOf(settings.lanPassword) }
+    var showPassword by remember { mutableStateOf(false) }
+
+    val parsedPort = parsePort(portInput)
+    val portError = portInput.isNotBlank() && parsedPort == null
+    val networkDirty = bindLanDraft != settings.bindLan || parsedPort != settings.port
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.cardBorder,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.textSecondary,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        cursorColor = colors.accent,
+        errorBorderColor = colors.error
+    )
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 20.dp)
+    ) {
+        // 1. Network
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_network_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingToggleRow(
+                title = stringResource(R.string.settings_bind_lan_title),
+                description = stringResource(R.string.settings_bind_lan_desc),
+                checked = bindLanDraft,
+                onCheckedChange = { bindLanDraft = it }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = portInput,
+                onValueChange = { raw ->
+                    portInput = raw.filter { it.isDigit() }.take(5)
+                },
+                label = { Text(stringResource(R.string.settings_port_label)) },
+                singleLine = true,
+                isError = portError,
+                supportingText = if (portError) {
+                    { Text(stringResource(R.string.settings_port_invalid), color = colors.error) }
+                } else null,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ActionPillButton(
+                text = stringResource(R.string.action_save_apply),
+                icon = Icons.Rounded.Save,
+                variant = if (networkDirty && parsedPort != null) ButtonVariant.PRIMARY else ButtonVariant.SECONDARY,
+                enabled = parsedPort != null && networkDirty && !status.isBusy,
+                onClick = {
+                    val port = parsedPort ?: return@ActionPillButton
+                    onSaveNetwork(bindLanDraft, port)
+                }
+            )
+        }
+
+        // 2. Authentication
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_auth_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingToggleRow(
+                title = stringResource(R.string.settings_auth_toggle_title),
+                description = stringResource(R.string.settings_auth_toggle_desc),
+                checked = settings.authEnabled,
+                onCheckedChange = onToggleAuth
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = usernameInput,
+                onValueChange = { usernameInput = it.take(64) },
+                label = { Text(stringResource(R.string.settings_username_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Next
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = passwordInput,
+                onValueChange = { passwordInput = it.take(128) },
+                label = { Text(stringResource(R.string.settings_password_label)) },
+                singleLine = true,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = stringResource(
+                                if (showPassword) R.string.settings_hide_password
+                                else R.string.settings_show_password
+                            ),
+                            tint = colors.textSecondary
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(R.string.action_save_credentials),
+                    icon = Icons.Rounded.Save,
+                    variant = ButtonVariant.PRIMARY,
+                    enabled = !status.isBusy,
+                    onClick = {
+                        if (!isValidLanCredentials(usernameInput, passwordInput)) {
+                            onNotify(context.getString(R.string.settings_auth_invalid))
+                        } else {
+                            onSaveCredentials(usernameInput.trim(), passwordInput, !settings.authEnabled)
+                        }
+                    }
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.action_generate),
+                    icon = Icons.Rounded.VpnKey,
+                    variant = ButtonVariant.SECONDARY,
+                    onClick = {
+                        passwordInput = generateSecurePassword(16)
+                        if (usernameInput.isBlank()) {
+                            usernameInput = "atlas"
+                        }
+                        showPassword = true
+                        onNotify(context.getString(R.string.settings_password_generated))
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.settings_auth_note),
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+        }
+
+        // 3. Background & Power
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_power_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingToggleRow(
+                title = stringResource(R.string.settings_autostart_title),
+                description = stringResource(R.string.settings_autostart_desc),
+                checked = settings.autoStartOnLaunch,
+                onCheckedChange = onToggleAutoStart
+            )
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+            SettingToggleRow(
+                title = stringResource(R.string.settings_boot_title),
+                description = stringResource(R.string.settings_boot_desc),
+                checked = settings.startOnBoot,
+                onCheckedChange = onToggleBoot
+            )
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+            SettingToggleRow(
+                title = stringResource(R.string.settings_wakelock_title),
+                description = stringResource(R.string.settings_wakelock_desc),
+                checked = settings.keepAwake,
+                onCheckedChange = onToggleKeepAwake
+            )
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = null,
+                    tint = if (batteryUnrestricted) colors.success else colors.gold,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_battery_title),
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(
+                            if (batteryUnrestricted) R.string.settings_battery_unrestricted
+                            else R.string.settings_battery_optimized
+                        ),
+                        color = if (batteryUnrestricted) colors.success else colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                SelectableChip(
+                    label = stringResource(R.string.settings_battery_open),
+                    selected = false,
+                    onClick = onOpenBatterySettings
+                )
+            }
+        }
+
+        // 4. Appearance & Info
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_appearance_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.settings_theme_label),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SelectableChip(
+                    label = stringResource(R.string.settings_theme_dark),
+                    icon = Icons.Rounded.DarkMode,
+                    selected = settings.themeMode != "light",
+                    onClick = { onSelectTheme("dark") }
+                )
+                SelectableChip(
+                    label = stringResource(R.string.settings_theme_light),
+                    icon = Icons.Rounded.LightMode,
+                    selected = settings.themeMode == "light",
+                    onClick = { onSelectTheme("light") }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.settings_palette_label),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SelectableChip(
+                    label = stringResource(R.string.palette_coral),
+                    swatchColor = Color(0xFFF59879),
+                    selected = settings.colorPalette == "coral",
+                    onClick = { onSelectPalette("coral") }
+                )
+                SelectableChip(
+                    label = stringResource(R.string.palette_ocean),
+                    swatchColor = Color(0xFF73B7FF),
+                    selected = settings.colorPalette == "ocean",
+                    onClick = { onSelectPalette("ocean") }
+                )
+                SelectableChip(
+                    label = stringResource(R.string.palette_forest),
+                    swatchColor = Color(0xFF72D6A0),
+                    selected = settings.colorPalette == "forest",
+                    onClick = { onSelectPalette("forest") }
+                )
+                SelectableChip(
+                    label = stringResource(R.string.palette_violet),
+                    swatchColor = Color(0xFFC2A0FF),
+                    selected = settings.colorPalette == "violet",
+                    onClick = { onSelectPalette("violet") }
+                )
+            }
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+
+            InfoRow(
+                label = stringResource(R.string.settings_version),
+                value = "${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID})"
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            InfoRow(
+                label = stringResource(R.string.settings_engine),
+                value = stringResource(R.string.settings_engine_value)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_data_dir),
+                        color = colors.textSecondary,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = dataDir,
+                        color = colors.textPrimary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SmallIconButton(
+                    icon = Icons.Rounded.ContentCopy,
+                    contentDescription = stringResource(R.string.action_copy),
+                    onClick = { onCopyText("Data Directory", dataDir) },
+                    size = 32.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    val colors = AtlasThemeTokens.colors
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(text = label, color = colors.textSecondary, fontSize = 12.sp)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = colors.textPrimary,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogsTabContent(
+    logsText: String,
+    onCopyLogs: () -> Unit,
+    onClearLogs: () -> Unit
+) {
+    val colors = AtlasThemeTokens.colors
+    var autoScroll by remember { mutableStateOf(true) }
+    val verticalScroll = rememberScrollState()
+    val horizontalScroll = rememberScrollState()
+
+    val lines = remember(logsText) {
+        if (logsText.isBlank()) emptyList() else logsText.split('\n')
+    }
+
+    LaunchedEffect(logsText, autoScroll) {
+        if (autoScroll && verticalScroll.maxValue > 0) {
+            verticalScroll.animateScrollTo(verticalScroll.maxValue)
+        }
+    }
+
+    ServerCard(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 12.dp),
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.logs_title),
+            color = colors.textPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.logs_subtitle),
+            color = colors.textSecondary,
+            fontSize = 12.sp
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SelectableChip(
+                label = stringResource(R.string.logs_autoscroll),
+                icon = Icons.Rounded.VerticalAlignBottom,
+                selected = autoScroll,
+                onClick = { autoScroll = !autoScroll }
+            )
+            SelectableChip(
+                label = stringResource(R.string.action_copy_logs),
+                icon = Icons.Rounded.ContentCopy,
+                selected = false,
+                onClick = onCopyLogs
+            )
+            SelectableChip(
+                label = stringResource(R.string.action_clear),
+                icon = Icons.Rounded.DeleteOutline,
+                selected = false,
+                onClick = onClearLogs
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            shape = AtlasShapes.Control,
+            color = colors.terminalBackground,
+            border = BorderStroke(1.dp, colors.terminalBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .heightIn(min = 200.dp)
+        ) {
+            if (lines.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.logs_empty),
+                        color = Color(0xFF8396AE),
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                SelectionContainer {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(verticalScroll)
+                            .horizontalScroll(horizontalScroll)
+                            .padding(12.dp)
+                    ) {
+                        lines.forEach { line ->
+                            Text(
+                                text = line,
+                                color = logLineColor(line),
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun logLineColor(line: String): Color = when {
+    line.contains("[ERR]") || line.contains("[FATAL]") -> Color(0xFFF87171)
+    line.contains("[WARN]") -> Color(0xFFFBBF24)
+    line.contains("[SERVICE]") -> Color(0xFFF59879)
+    line.contains("[REQ]") -> Color(0xFF7DD3FC)
+    line.contains("[WEBDAV]") -> Color(0xFFC4B5FD)
+    line.contains("[AUTH]") -> Color(0xFF34D399)
+    else -> Color(0xFFD5DFEB)
+}
+
+@Composable
+private fun networkKindLabel(kind: NetworkKind): String = when (kind) {
+    NetworkKind.WIFI -> stringResource(R.string.net_wifi)
+    NetworkKind.TAILSCALE -> stringResource(R.string.net_tailscale)
+    NetworkKind.ETHERNET -> stringResource(R.string.net_ethernet)
+    NetworkKind.VPN -> stringResource(R.string.net_vpn)
+    NetworkKind.OTHER -> stringResource(R.string.net_other)
+    NetworkKind.LOCALHOST -> stringResource(R.string.net_localhost)
+}
+
+private fun networkKindIcon(kind: NetworkKind): ImageVector = when (kind) {
+    NetworkKind.WIFI -> Icons.Rounded.Wifi
+    NetworkKind.ETHERNET -> Icons.Rounded.Lan
+    NetworkKind.TAILSCALE, NetworkKind.VPN -> Icons.Rounded.Shield
+    NetworkKind.OTHER -> Icons.Rounded.Public
+    NetworkKind.LOCALHOST -> Icons.Rounded.Computer
+}
+
+private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+}
+
+private fun openBatterySettings(context: Context): Boolean {
+    val intents = listOf(
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+    )
+    for (intent in intents) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) {
+            return true
+        }
+    }
+    return false
+}
+
+private fun openInBrowser(context: Context, url: String): Boolean =
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }.isSuccess
+
+private fun shareServerUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, context.getString(R.string.share_text, url))
+        }
+        context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.share_chooser))
+        )
+    }
+}

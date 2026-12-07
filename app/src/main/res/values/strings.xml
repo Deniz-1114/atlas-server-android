@@ -1,0 +1,160 @@
+<resources>
+    <string name="app_name">Atlas Server</string>
+    <string name="server_badge">SERVER</string>
+
+    <!-- Tabs -->
+    <string name="tab_status">Status</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_logs">Logs</string>
+
+    <!-- Status Pills & Hero -->
+    <string name="status_online">Online</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_stopping">Stopping…</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_error">Error</string>
+
+    <string name="hero_running">Server Running</string>
+    <string name="hero_starting">Starting Server…</string>
+    <string name="hero_stopping">Stopping Server…</string>
+    <string name="hero_stopped">Server Stopped</string>
+    <string name="hero_error">Failed to Start</string>
+
+    <string name="action_start">Start Server</string>
+    <string name="action_stop">Stop Server</string>
+    <string name="action_restart">Restart</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_open">Open</string>
+    <string name="action_save_apply">Save &amp; Apply</string>
+    <string name="action_save_credentials">Save Credentials</string>
+    <string name="action_generate">Generate</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_copy_logs">Copy Logs</string>
+
+    <!-- Badges -->
+    <string name="badge_auth_on">Basic Auth</string>
+    <string name="badge_open_lan">Open LAN</string>
+    <string name="badge_local_only">Local Only</string>
+    <string name="badge_uptime">Uptime %1$s</string>
+    <string name="badge_awake">Awake Lock</string>
+
+    <!-- Stats -->
+    <string name="stat_providers">Providers</string>
+    <string name="stat_live_channels">Live Channels</string>
+    <string name="stat_library">Library</string>
+    <string name="stats_title">Engine Health</string>
+    <string name="stats_waiting">Waiting for health check…</string>
+    <string name="stats_offline">Start the server to check provider &amp; channel status.</string>
+
+    <!-- Network & Endpoints -->
+    <string name="endpoints_title">Addresses &amp; Endpoints</string>
+    <string name="endpoints_subtitle_running">Point Atlas, Kodi, VLC, or a browser to any address below.</string>
+    <string name="endpoints_subtitle_stopped">Preview of endpoints once the server is running.</string>
+    <string name="net_wifi">Wi-Fi / LAN</string>
+    <string name="net_tailscale">Tailscale</string>
+    <string name="net_ethernet">Ethernet</string>
+    <string name="net_vpn">VPN / Tunnel</string>
+    <string name="net_other">Network</string>
+    <string name="net_localhost">Localhost</string>
+
+    <string name="ep_server_url">Atlas Server URL</string>
+    <string name="ep_server_desc">For Atlas Android &amp; TV (External Server)</string>
+    <string name="ep_web_ui">Web UI</string>
+    <string name="ep_web_desc">Manage library in any browser</string>
+    <string name="ep_webdav">WebDAV</string>
+    <string name="ep_webdav_desc">Kodi, Infuse, Nova, VidHub</string>
+    <string name="ep_playlist">VOD Playlist (M3U)</string>
+    <string name="ep_playlist_desc">VLC &amp; M3U media players</string>
+    <string name="ep_live_playlist">Live TV Playlist (M3U)</string>
+    <string name="ep_live_desc">Turkish live channels feed</string>
+    <string name="ep_epg">XMLTV EPG Guide</string>
+    <string name="ep_epg_desc">Program guide (.xml.gz)</string>
+    <string name="ep_health">Health Check</string>
+    <string name="ep_health_desc">JSON status &amp; provider list</string>
+
+    <string name="open_lan_tip">LAN access has no password. Add Basic Auth in Settings if sharing on a network with others.</string>
+    <string name="configure_auth_action">Configure</string>
+
+    <!-- Settings: Network -->
+    <string name="settings_network_title">Network</string>
+    <string name="settings_bind_lan_title">Expose on Local Network (0.0.0.0)</string>
+    <string name="settings_bind_lan_desc">Allow TVs, phones, Kodi, and VLC on your Wi-Fi or Tailscale network to connect.</string>
+    <string name="settings_port_label">Port (1024–65535)</string>
+    <string name="settings_port_invalid">Enter a port number between 1024 and 65535.</string>
+    <string name="settings_network_saved">Network settings saved.</string>
+
+    <!-- Settings: Auth -->
+    <string name="settings_auth_title">LAN Authentication</string>
+    <string name="settings_auth_toggle_title">Require HTTP Basic Auth</string>
+    <string name="settings_auth_toggle_desc">Protect non-loopback requests with a username &amp; password. Localhost (127.0.0.1) stays open.</string>
+    <string name="settings_username_label">Username</string>
+    <string name="settings_password_label">Password (min 8 characters)</string>
+    <string name="settings_show_password">Show password</string>
+    <string name="settings_hide_password">Hide password</string>
+    <string name="settings_auth_note">HTTP Basic Auth is not encrypted over plain HTTP. Use only on trusted Wi-Fi or Tailscale networks. Saving new credentials restarts the server if active.</string>
+    <string name="settings_auth_invalid">Username must be 1–64 letters, digits, ., _, or -. Password must be 8–128 characters.</string>
+    <string name="settings_auth_saved">Credentials saved.</string>
+    <string name="settings_auth_need_creds">Save a valid username and password before enabling authentication.</string>
+    <string name="settings_password_generated">Generated a new password. Tap Save Credentials to apply.</string>
+
+    <!-- Settings: Background & Power -->
+    <string name="settings_power_title">Background &amp; Power</string>
+    <string name="settings_autostart_title">Start on app launch</string>
+    <string name="settings_autostart_desc">Automatically start the server when you open Atlas Server.</string>
+    <string name="settings_boot_title">Start on device boot</string>
+    <string name="settings_boot_desc">Automatically restart the server after the device reboots (Android 15+ may show a notification to tap instead).</string>
+    <string name="settings_wakelock_title">Keep CPU &amp; Wi-Fi awake</string>
+    <string name="settings_wakelock_desc">Hold partial wake &amp; Wi-Fi locks while running to prevent dropped streams during sleep.</string>
+    <string name="settings_battery_title">Battery Optimization</string>
+    <string name="settings_battery_unrestricted">Unrestricted (recommended for 24/7 server)</string>
+    <string name="settings_battery_optimized">Optimized — tap to allow background running</string>
+    <string name="settings_battery_open">Open Settings</string>
+
+    <!-- Settings: Appearance & About -->
+    <string name="settings_appearance_title">Appearance &amp; Info</string>
+    <string name="settings_theme_label">Theme</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_palette_label">Accent Color</string>
+    <string name="palette_coral">Coral</string>
+    <string name="palette_ocean">Ocean</string>
+    <string name="palette_forest">Forest</string>
+    <string name="palette_violet">Violet</string>
+    <string name="settings_data_dir">Data Directory</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_engine">Engine</string>
+    <string name="settings_engine_value">anthology-dav (embedded Go)</string>
+
+    <!-- Logs -->
+    <string name="logs_title">Server Logs</string>
+    <string name="logs_subtitle">Live output from the embedded anthology-dav engine (last 250 lines).</string>
+    <string name="logs_autoscroll">Auto-scroll</string>
+    <string name="logs_empty">No log entries yet. Start the server to see live activity.</string>
+    <string name="logs_copied">Logs copied to clipboard.</string>
+    <string name="logs_cleared">Logs cleared.</string>
+
+    <!-- Feedback -->
+    <string name="copied_label">Copied: %1$s</string>
+    <string name="share_chooser">Share Atlas Server URL</string>
+    <string name="share_text">Atlas Server: %1$s</string>
+    <string name="toggle_theme_cd">Toggle dark or light theme</string>
+    <string name="browser_unavailable">No browser app found to open %1$s</string>
+    <string name="settings_unavailable">Could not open system battery settings.</string>
+
+    <!-- Notifications & Service -->
+    <string name="notif_channel_name">Atlas Server Service</string>
+    <string name="notif_channel_desc">Status and quick controls for the embedded Atlas server</string>
+    <string name="notif_title">Atlas Server</string>
+    <string name="notif_starting">Starting server (%1$s:%2$d)…</string>
+    <string name="notif_running_lan">Running • LAN: %1$s</string>
+    <string name="notif_running_local">Running • %1$s</string>
+    <string name="notif_error">Error: %1$s</string>
+    <string name="notif_timeout">Stopped by Android background time limit. Tap to restart.</string>
+    <string name="notif_boot_tap">Device restarted — tap to start Atlas Server.</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_restart">Restart</string>
+    <string name="err_start_failed">Failed to start server</string>
+    <string name="err_timeout">Stopped due to Android foreground service time limit. Disable battery optimization and restart.</string>
+</resources>

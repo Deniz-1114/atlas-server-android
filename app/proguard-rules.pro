@@ -1,0 +1,4 @@
+-keep class mobile.** { *; }
+-keep class go.** { *; }
+-dontwarn go.**
+-dontwarn mobile.**

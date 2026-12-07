@@ -1,0 +1,226 @@
+// Package mobile exposes gomobile-compatible bindings for running anthology-dav on Android.
+package mobile
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"anthology-dav/server"
+)
+
+const (
+	maxLogLines     = 250
+	maxLogLineBytes = 2048
+)
+
+type logRingBuffer struct {
+	mu      sync.Mutex
+	lines   []string
+	pending bytes.Buffer
+}
+
+func (b *logRingBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	for _, ch := range p {
+		if ch == '\n' {
+			b.appendLineLocked(b.pending.String())
+			b.pending.Reset()
+		} else if ch != '\r' && b.pending.Len() < maxLogLineBytes {
+			b.pending.WriteByte(ch)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *logRingBuffer) appendLineLocked(line string) {
+	line = strings.TrimRight(line, " \t")
+	if line == "" {
+		return
+	}
+	if len(b.lines) >= maxLogLines {
+		copy(b.lines, b.lines[1:])
+		b.lines[len(b.lines)-1] = line
+	} else {
+		b.lines = append(b.lines, line)
+	}
+}
+
+func (b *logRingBuffer) Snapshot() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	count := len(b.lines)
+	hasPending := b.pending.Len() > 0
+	if count == 0 && !hasPending {
+		return ""
+	}
+	out := make([]string, 0, count+1)
+	out = append(out, b.lines...)
+	if hasPending {
+		if tail := strings.TrimRight(b.pending.String(), " \t"); tail != "" {
+			out = append(out, tail)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func (b *logRingBuffer) Clear() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lines = nil
+	b.pending.Reset()
+}
+
+var (
+	mu        sync.Mutex
+	instance  *server.Instance
+	startedAt time.Time
+	logOnce   sync.Once
+	logBuf    = &logRingBuffer{}
+)
+
+func ensureLogHook() {
+	logOnce.Do(func() {
+		log.SetOutput(io.MultiWriter(os.Stderr, logBuf))
+	})
+}
+
+// StartServer starts the embedded Anthology HTTP/WebDAV engine on the given host and port.
+// dataDir should point to Android's context.filesDir (e.g. /data/user/0/app.atlas.server/files).
+func StartServer(dataDir string, host string, port int64) error {
+	return StartServerWithAuth(dataDir, host, port, "", "")
+}
+
+// StartServerWithAuth starts the embedded server and optionally requires HTTP Basic Auth
+// for requests arriving over the LAN. Loopback requests remain accessible locally.
+func StartServerWithAuth(dataDir string, host string, port int64, username string, password string) error {
+	ensureLogHook()
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if instance != nil && instance.IsRunning() {
+		return nil
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if port <= 0 {
+		port = 8085
+	}
+	pubURL := ""
+	if host == "127.0.0.1" || host == "localhost" {
+		pubURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+	}
+
+	inst, err := server.Start(server.Options{
+		Host:           host,
+		Port:           int(port),
+		DataDir:        dataDir,
+		PublicURL:      pubURL,
+		AccessUsername: username,
+		AccessPassword: password,
+	})
+	if err != nil {
+		log.Printf("[ERR] Failed to start server on %s:%d: %v", host, port, err)
+		return err
+	}
+	instance = inst
+	startedAt = time.Now()
+	return nil
+}
+
+// StopServer stops the embedded Anthology server if running.
+func StopServer() error {
+	ensureLogHook()
+
+	mu.Lock()
+	inst := instance
+	instance = nil
+	startedAt = time.Time{}
+	mu.Unlock()
+	if inst != nil {
+		err := inst.Stop()
+		if err != nil {
+			log.Printf("[WARN] Server stop returned error: %v", err)
+		} else {
+			log.Printf("[INFO] Server stopped cleanly.")
+		}
+		return err
+	}
+	return nil
+}
+
+// IsRunning returns true if the embedded server is currently listening.
+func IsRunning() bool {
+	mu.Lock()
+	inst := instance
+	mu.Unlock()
+	return inst != nil && inst.IsRunning()
+}
+
+// GetBaseURL returns the server's primary local URL (e.g. http://127.0.0.1:8085).
+func GetBaseURL() string {
+	mu.Lock()
+	inst := instance
+	mu.Unlock()
+	if inst == nil {
+		return ""
+	}
+	return inst.BaseURL()
+}
+
+// GetLANURL returns the LAN-accessible URL when bound to 0.0.0.0.
+func GetLANURL() string {
+	mu.Lock()
+	inst := instance
+	mu.Unlock()
+	if inst == nil {
+		return ""
+	}
+	return inst.LANURL()
+}
+
+// GetUptimeSeconds returns the number of seconds the server has been running, or 0 if stopped.
+func GetUptimeSeconds() int64 {
+	mu.Lock()
+	inst := instance
+	start := startedAt
+	mu.Unlock()
+	if inst == nil || !inst.IsRunning() || start.IsZero() {
+		return 0
+	}
+	secs := int64(time.Since(start).Seconds())
+	if secs < 0 {
+		return 0
+	}
+	return secs
+}
+
+// GetLogs returns the most recent server log lines separated by newlines.
+func GetLogs() string {
+	return logBuf.Snapshot()
+}
+
+// ClearLogs clears the in-memory server log buffer.
+func ClearLogs() {
+	logBuf.Clear()
+}
+
+// AppendLog writes a single lifecycle message into the shared server log buffer.
+func AppendLog(message string) {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return
+	}
+	ensureLogHook()
+	log.Printf("[SERVICE] %s", msg)
+}

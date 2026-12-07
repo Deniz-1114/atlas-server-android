@@ -1,0 +1,160 @@
+<resources>
+    <string name="app_name">Atlas Server</string>
+    <string name="server_badge">SUNUCU</string>
+
+    <!-- Tabs -->
+    <string name="tab_status">Durum</string>
+    <string name="tab_settings">Ayarlar</string>
+    <string name="tab_logs">Kayıtlar</string>
+
+    <!-- Status Pills & Hero -->
+    <string name="status_online">Çevrimiçi</string>
+    <string name="status_starting">Başlatılıyor…</string>
+    <string name="status_stopping">Durduruluyor…</string>
+    <string name="status_stopped">Durduruldu</string>
+    <string name="status_error">Hata</string>
+
+    <string name="hero_running">Sunucu Çalışıyor</string>
+    <string name="hero_starting">Sunucu Başlatılıyor…</string>
+    <string name="hero_stopping">Sunucu Durduruluyor…</string>
+    <string name="hero_stopped">Sunucu Durduruldu</string>
+    <string name="hero_error">Başlatılamadı</string>
+
+    <string name="action_start">Sunucuyu Başlat</string>
+    <string name="action_stop">Sunucuyu Durdur</string>
+    <string name="action_restart">Yeniden Başlat</string>
+    <string name="action_refresh">Yenile</string>
+    <string name="action_copy">Kopyala</string>
+    <string name="action_share">Paylaş</string>
+    <string name="action_open">Aç</string>
+    <string name="action_save_apply">Kaydet ve Uygula</string>
+    <string name="action_save_credentials">Bilgileri Kaydet</string>
+    <string name="action_generate">Üret</string>
+    <string name="action_clear">Temizle</string>
+    <string name="action_copy_logs">Kayıtları Kopyala</string>
+
+    <!-- Badges -->
+    <string name="badge_auth_on">Şifre Korumalı</string>
+    <string name="badge_open_lan">Açık LAN</string>
+    <string name="badge_local_only">Yalnızca Yerel</string>
+    <string name="badge_uptime">Süre %1$s</string>
+    <string name="badge_awake">Uyanık Kilidi</string>
+
+    <!-- Stats -->
+    <string name="stat_providers">Sağlayıcı</string>
+    <string name="stat_live_channels">Canlı Kanal</string>
+    <string name="stat_library">Kitaplık</string>
+    <string name="stats_title">Motor Durumu</string>
+    <string name="stats_waiting">Sağlık kontrolü bekleniyor…</string>
+    <string name="stats_offline">Sağlayıcı ve kanal durumunu görmek için sunucuyu başlatın.</string>
+
+    <!-- Network & Endpoints -->
+    <string name="endpoints_title">Adresler ve Uç Noktalar</string>
+    <string name="endpoints_subtitle_running">Atlas, Kodi, VLC veya tarayıcıyı aşağıdaki adreslere bağlayın.</string>
+    <string name="endpoints_subtitle_stopped">Sunucu başlatıldığında kullanılacak adres önizlemesi.</string>
+    <string name="net_wifi">Wi-Fi / LAN</string>
+    <string name="net_tailscale">Tailscale</string>
+    <string name="net_ethernet">Ethernet</string>
+    <string name="net_vpn">VPN / Tünel</string>
+    <string name="net_other">Ağ</string>
+    <string name="net_localhost">Localhost</string>
+
+    <string name="ep_server_url">Atlas Sunucu Adresi</string>
+    <string name="ep_server_desc">Atlas Android ve TV için (Harici Sunucu)</string>
+    <string name="ep_web_ui">Web Arayüzü</string>
+    <string name="ep_web_desc">Tarayıcıdan kitaplık yönetimi</string>
+    <string name="ep_webdav">WebDAV</string>
+    <string name="ep_webdav_desc">Kodi, Infuse, Nova, VidHub</string>
+    <string name="ep_playlist">VOD Listesi (M3U)</string>
+    <string name="ep_playlist_desc">VLC ve M3U oynatıcılar</string>
+    <string name="ep_live_playlist">Canlı TV Listesi (M3U)</string>
+    <string name="ep_live_desc">Türkçe canlı yayın kanalları</string>
+    <string name="ep_epg">XMLTV EPG Rehberi</string>
+    <string name="ep_epg_desc">Yayın akışı (.xml.gz)</string>
+    <string name="ep_health">Sağlık Kontrolü</string>
+    <string name="ep_health_desc">JSON durum ve sağlayıcı listesi</string>
+
+    <string name="open_lan_tip">LAN erişimi parolasız. Ortak ağda paylaşıyorsanız Ayarlar bölümünden kimlik doğrulama açın.</string>
+    <string name="configure_auth_action">Ayarla</string>
+
+    <!-- Settings: Network -->
+    <string name="settings_network_title">Ağ</string>
+    <string name="settings_bind_lan_title">Yerel Ağda Paylaş (0.0.0.0)</string>
+    <string name="settings_bind_lan_desc">Wi-Fi veya Tailscale ağındaki TV, telefon, Kodi ve VLC istemcilerinin bağlanmasına izin ver.</string>
+    <string name="settings_port_label">Port (1024–65535)</string>
+    <string name="settings_port_invalid">1024 ile 65535 arasında bir port numarası girin.</string>
+    <string name="settings_network_saved">Ağ ayarları kaydedildi.</string>
+
+    <!-- Settings: Auth -->
+    <string name="settings_auth_title">LAN Kimlik Doğrulama</string>
+    <string name="settings_auth_toggle_title">HTTP Basic Auth Zorunlu</string>
+    <string name="settings_auth_toggle_desc">Ağ üzerinden gelen istekleri kullanıcı adı ve parola ile korur. Localhost (127.0.0.1) açık kalır.</string>
+    <string name="settings_username_label">Kullanıcı adı</string>
+    <string name="settings_password_label">Parola (en az 8 karakter)</string>
+    <string name="settings_show_password">Parolayı göster</string>
+    <string name="settings_hide_password">Parolayı gizle</string>
+    <string name="settings_auth_note">HTTP Basic Auth düz HTTP üzerinde şifrelenmez. Yalnızca güvendiğiniz Wi-Fi veya Tailscale ağlarında kullanın. Yeni bilgiler kaydedildiğinde aktif sunucu yeniden başlatılır.</string>
+    <string name="settings_auth_invalid">Kullanıcı adı 1–64 harf, rakam, ., _, - olmalı. Parola 8–128 karakter olmalıdır.</string>
+    <string name="settings_auth_saved">Erişim bilgileri kaydedildi.</string>
+    <string name="settings_auth_need_creds">Doğrulamayı açmadan önce geçerli bir kullanıcı adı ve parola kaydedin.</string>
+    <string name="settings_password_generated">Yeni parola üretildi. Uygulamak için Bilgileri Kaydet\'e dokunun.</string>
+
+    <!-- Settings: Background & Power -->
+    <string name="settings_power_title">Arka Plan ve Güç</string>
+    <string name="settings_autostart_title">Uygulama açılışında başlat</string>
+    <string name="settings_autostart_desc">Atlas Server açıldığında sunucuyu otomatik olarak başlat.</string>
+    <string name="settings_boot_title">Cihaz açılışında başlat</string>
+    <string name="settings_boot_desc">Cihaz yeniden başlatıldığında sunucuyu otomatik başlat (Android 15+ bunun yerine dokunulacak bir bildirim gösterebilir).</string>
+    <string name="settings_wakelock_title">İşlemci ve Wi-Fi uyanık kalsın</string>
+    <string name="settings_wakelock_desc">Uyku modunda yayın kesilmesini önlemek için çalışırken kısmi uyanıklık ve Wi-Fi kilidi tut.</string>
+    <string name="settings_battery_title">Pil Optimizasyonu</string>
+    <string name="settings_battery_unrestricted">Kısıtlanmamış (7/24 sunucu için önerilir)</string>
+    <string name="settings_battery_optimized">Optimize — arka planda çalışmaya izin vermek için dokunun</string>
+    <string name="settings_battery_open">Ayarları Aç</string>
+
+    <!-- Settings: Appearance & About -->
+    <string name="settings_appearance_title">Görünüm ve Bilgi</string>
+    <string name="settings_theme_label">Tema</string>
+    <string name="settings_theme_dark">Koyu</string>
+    <string name="settings_theme_light">Açık</string>
+    <string name="settings_palette_label">Vurgu Rengi</string>
+    <string name="palette_coral">Mercan</string>
+    <string name="palette_ocean">Okyanus</string>
+    <string name="palette_forest">Orman</string>
+    <string name="palette_violet">Mor</string>
+    <string name="settings_data_dir">Veri Klasörü</string>
+    <string name="settings_version">Sürüm</string>
+    <string name="settings_engine">Motor</string>
+    <string name="settings_engine_value">anthology-dav (gömülü Go)</string>
+
+    <!-- Logs -->
+    <string name="logs_title">Sunucu Kayıtları</string>
+    <string name="logs_subtitle">Gömülü anthology-dav motorunun canlı çıktısı (son 250 satır).</string>
+    <string name="logs_autoscroll">Otomatik kaydır</string>
+    <string name="logs_empty">Henüz kayıt yok. Canlı etkinliği görmek için sunucuyu başlatın.</string>
+    <string name="logs_copied">Kayıtlar panoya kopyalandı.</string>
+    <string name="logs_cleared">Kayıtlar temizlendi.</string>
+
+    <!-- Feedback -->
+    <string name="copied_label">Kopyalandı: %1$s</string>
+    <string name="share_chooser">Atlas Sunucu Adresini Paylaş</string>
+    <string name="share_text">Atlas Sunucu: %1$s</string>
+    <string name="toggle_theme_cd">Koyu veya açık temaya geç</string>
+    <string name="browser_unavailable">%1$s adresini açacak tarayıcı bulunamadı</string>
+    <string name="settings_unavailable">Sistem pil ayarları açılamadı.</string>
+
+    <!-- Notifications & Service -->
+    <string name="notif_channel_name">Atlas Sunucu Servisi</string>
+    <string name="notif_channel_desc">Gömülü Atlas sunucu durumu ve hızlı kontroller</string>
+    <string name="notif_title">Atlas Server</string>
+    <string name="notif_starting">Sunucu başlatılıyor (%1$s:%2$d)…</string>
+    <string name="notif_running_lan">Aktif • LAN: %1$s</string>
+    <string name="notif_running_local">Aktif • %1$s</string>
+    <string name="notif_error">Hata: %1$s</string>
+    <string name="notif_timeout">Android arka plan süre sınırı nedeniyle durduruldu. Yeniden başlatmak için dokunun.</string>
+    <string name="notif_boot_tap">Cihaz yeniden başlatıldı — Atlas Server\'ı başlatmak için dokunun.</string>
+    <string name="notif_action_stop">Durdur</string>
+    <string name="notif_action_restart">Yeniden Başlat</string>
+    <string name="err_start_failed">Sunucu başlatılamadı</string>
+    <string name="err_timeout">Android ön plan servis süre sınırı nedeniyle durduruldu. Pil optimizasyonunu kapatıp yeniden başlatın.</string>
+</resources>
