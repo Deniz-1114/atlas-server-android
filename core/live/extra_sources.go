@@ -100,6 +100,13 @@ var builtinPresets = []ExtraSource{
 		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cy.m3u",
 		Enabled: false,
 	},
+	{
+		ID:      "freetv_bg",
+		Name:    "Free-TV BG",
+		Kind:    "builtin",
+		URL:     "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_bulgaria.m3u8",
+		Enabled: false,
+	},
 }
 
 // BuiltinExtraSources returns a copy of the curated public free-to-air playlist presets.

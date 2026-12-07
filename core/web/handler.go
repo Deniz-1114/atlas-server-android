@@ -18,12 +18,12 @@ import (
 )
 
 //go:embed assets/logo.png
-var anthologyLogoPNG []byte
+var atlasLogoPNG []byte
 
 //go:embed assets/favicon.ico
-var anthologyFaviconICO []byte
+var atlasFaviconICO []byte
 
-// Handler serves the SwiftUI Glassmorphism Web UI and its JSON APIs.
+// Handler serves the Atlas Web UI and its JSON APIs.
 type Handler struct {
 	cfg      *config.Config
 	cache    *vfs.MemoryCache
@@ -69,14 +69,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(anthologyLogoPNG)
+		_, _ = w.Write(atlasLogoPNG)
 		return
 	}
 	if r.URL.Path == "/favicon.ico" || r.URL.Path == "/assets/favicon.ico" {
 		w.Header().Set("Content-Type", "image/x-icon")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(anthologyFaviconICO)
+		_, _ = w.Write(atlasFaviconICO)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -663,15 +663,15 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", `attachment; filename="anthology-canli-tv.m3u"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="atlas-canli-tv.m3u"`)
 	} else {
-		w.Header().Set("Content-Disposition", `inline; filename="anthology-canli-tv.m3u"`)
+		w.Header().Set("Content-Disposition", `inline; filename="atlas-canli-tv.m3u"`)
 	}
 
 	if h.cfg.MultiUser {
 		u := auth.ExtractWebUser(r)
 		if u == nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Anthology Live TV"`)
+			w.Header().Set("WWW-Authenticate", `Basic realm="Atlas Live TV"`)
 			http.Error(w, "#EXTM3U\n#EXTINF:-1,Yetkisiz Erisim - Lutfen kullanici adi ve sifrenizi girin\n", http.StatusUnauthorized)
 			return
 		}
@@ -749,9 +749,9 @@ func (h *Handler) HandlePlaylistM3U(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "audio/x-mpegurl; charset=utf-8")
 	if r.URL.Query().Get("download") == "1" {
-		w.Header().Set("Content-Disposition", `attachment; filename="anthology-kutuphane.m3u"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="atlas-kutuphane.m3u"`)
 	} else {
-		w.Header().Set("Content-Disposition", `inline; filename="anthology-kutuphane.m3u"`)
+		w.Header().Set("Content-Disposition", `inline; filename="atlas-kutuphane.m3u"`)
 	}
 
 	// Determine client-reachable base URL
@@ -790,7 +790,7 @@ func (h *Handler) HandlePlaylistM3U(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.MultiUser {
 		u := auth.ExtractWebUser(r)
 		if u == nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="Anthology Playlist"`)
+			w.Header().Set("WWW-Authenticate", `Basic realm="Atlas Playlist"`)
 			http.Error(w, "#EXTM3U\n#EXTINF:-1,Yetkisiz Erisim - Lutfen kullanici adi ve sifrenizi girin\n", http.StatusUnauthorized)
 			return
 		}
@@ -893,70 +893,79 @@ const material3HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Anthology WebDAV</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <meta name="theme-color" content="#0A101D">
+  <title>Atlas Server</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=atlas">
+  <link rel="icon" type="image/png" href="/logo.png?v=atlas">
+  <link rel="apple-touch-icon" href="/logo.png?v=atlas">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      /* Google Material 3 - Dark Cinema Tonal Palette */
-      --md-sys-color-primary: #A8C7FA;
-      --md-sys-color-on-primary: #003062;
-      --md-sys-color-primary-container: #084282;
-      --md-sys-color-on-primary-container: #D3E4FF;
+      /* Atlas — Soft Sunrise & Midnight Navy Tonal Palette */
+      --md-sys-color-primary: #F59879;
+      --md-sys-color-on-primary: #17120F;
+      --md-sys-color-primary-container: #4A251B;
+      --md-sys-color-on-primary-container: #FFD8CB;
 
-      --md-sys-color-secondary: #BEC6DC;
-      --md-sys-color-on-secondary: #283141;
-      --md-sys-color-secondary-container: #334460;
-      --md-sys-color-on-secondary-container: #DBE2F9;
+      --md-sys-color-secondary: #7DD3FC;
+      --md-sys-color-on-secondary: #082334;
+      --md-sys-color-secondary-container: #352326;
+      --md-sys-color-on-secondary-container: #FFD8CB;
 
-      --md-sys-color-tertiary: #FFB786;
-      --md-sys-color-on-tertiary: #4D2600;
-      --md-sys-color-tertiary-container: #6F3800;
-      --md-sys-color-on-tertiary-container: #FFDCC3;
+      --md-sys-color-tertiary: #F8B477;
+      --md-sys-color-on-tertiary: #2E1A06;
+      --md-sys-color-tertiary-container: #4A3016;
+      --md-sys-color-on-tertiary-container: #FFE0C2;
 
-      --md-sys-color-error: #FFB4AB;
-      --md-sys-color-on-error: #690005;
-      --md-sys-color-error-container: #93000A;
+      --md-sys-color-error: #EF6B6B;
+      --md-sys-color-on-error: #3D0A0A;
+      --md-sys-color-error-container: #5C191B;
       --md-sys-color-on-error-container: #FFDAD6;
 
-      --md-sys-color-background: #0E1219;
-      --md-sys-color-on-background: #E1E2E8;
-      --md-sys-color-surface: #0E1219;
-      --md-sys-color-on-surface: #E1E2E8;
-      --md-sys-color-surface-dim: #090C11;
-      --md-sys-color-surface-bright: #343A46;
-      --md-sys-color-surface-container-lowest: #07090E;
-      --md-sys-color-surface-container-low: #131720;
-      --md-sys-color-surface-container: #181D27;
-      --md-sys-color-surface-container-high: #212734;
-      --md-sys-color-surface-container-highest: #2C3343;
+      --md-sys-color-background: #0A101D;
+      --md-sys-color-on-background: #F8FAFC;
+      --md-sys-color-surface: #0A101D;
+      --md-sys-color-on-surface: #F8FAFC;
+      --md-sys-color-surface-dim: #070C16;
+      --md-sys-color-surface-bright: #2B3B55;
+      --md-sys-color-surface-container-lowest: #070C16;
+      --md-sys-color-surface-container-low: #0D1525;
+      --md-sys-color-surface-container: #10192B;
+      --md-sys-color-surface-container-high: #1A263B;
+      --md-sys-color-surface-container-highest: #23324A;
 
-      --md-sys-color-surface-variant: #424754;
-      --md-sys-color-on-surface-variant: #C3C6CF;
-      --md-sys-color-outline: #8C919D;
-      --md-sys-color-outline-variant: #313746;
+      --md-sys-color-surface-variant: #1A263B;
+      --md-sys-color-on-surface-variant: #9FB0C4;
+      --md-sys-color-outline: #4A5E7A;
+      --md-sys-color-outline-variant: #2B3B55;
       --md-sys-color-scrim: #000000;
 
-      --md-sys-color-inverse-surface: #E1E2E8;
-      --md-sys-color-inverse-on-surface: #2D3139;
-      --md-sys-color-inverse-primary: #1961B7;
+      --md-sys-color-inverse-surface: #F8FAFC;
+      --md-sys-color-inverse-on-surface: #10192B;
+      --md-sys-color-inverse-primary: #B84D32;
+
+      /* Atlas Semantic Tokens */
+      --atlas-success: #34D399;
+      --atlas-success-soft: #A7F3D0;
+      --atlas-gold: #F8B477;
+      --atlas-sky: #7DD3FC;
 
       /* Media Category Badges */
-      --badge-movie-bg: rgba(8, 66, 130, 0.85);
-      --badge-movie-fg: #D3E4FF;
-      --badge-series-bg: rgba(85, 39, 104, 0.85);
-      --badge-series-fg: #F7D8FF;
-      --badge-anime-bg: rgba(124, 43, 60, 0.85);
-      --badge-anime-fg: #FFD9DF;
+      --badge-movie-bg: rgba(29, 75, 122, 0.88);
+      --badge-movie-fg: #DBEAFE;
+      --badge-series-bg: rgba(78, 43, 97, 0.88);
+      --badge-series-fg: #F3E8FF;
+      --badge-anime-bg: rgba(110, 44, 39, 0.88);
+      --badge-anime-fg: #FFE1D6;
 
       /* Shape tokens */
       --md-sys-shape-corner-none: 0px;
       --md-sys-shape-corner-extra-small: 4px;
       --md-sys-shape-corner-small: 8px;
       --md-sys-shape-corner-medium: 12px;
-      --md-sys-shape-corner-large: 16px;
+      --md-sys-shape-corner-large: 18px;
       --md-sys-shape-corner-extra-large: 28px;
       --md-sys-shape-corner-full: 9999px;
 
@@ -989,6 +998,7 @@ const material3HTML = `<!DOCTYPE html>
     body {
       font-family: var(--font-family);
       background-color: var(--md-sys-color-background);
+      background-image: radial-gradient(ellipse 65% 40% at 50% -10%, rgba(245, 152, 121, 0.08), transparent 70%);
       color: var(--md-sys-color-on-background);
       min-height: 100vh;
       overflow-x: hidden;
@@ -1061,17 +1071,20 @@ const material3HTML = `<!DOCTYPE html>
       justify-content: center;
       width: 52px;
       height: 52px;
-      border-radius: var(--md-sys-shape-corner-large);
-      background-color: var(--md-sys-color-surface-container);
+      border-radius: 50%;
+      background: linear-gradient(145deg, var(--md-sys-color-surface-container), var(--md-sys-color-surface-container-high));
+      border: 1px solid rgba(245, 152, 121, 0.32);
       box-shadow: var(--md-sys-elevation-1);
       margin-bottom: 8px;
+      overflow: hidden;
     }
 
     .m3-brand-logo {
-      width: 32px;
-      height: 32px;
-      object-fit: contain;
-      filter: drop-shadow(0 2px 6px rgba(168, 199, 250, 0.4));
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      object-fit: cover;
+      filter: drop-shadow(0 2px 8px rgba(245, 152, 121, 0.35));
     }
 
     .m3-rail-nav {
@@ -1171,7 +1184,7 @@ const material3HTML = `<!DOCTYPE html>
       position: sticky;
       top: 0;
       z-index: 80;
-      background-color: rgba(14, 18, 25, 0.85);
+      background-color: rgba(10, 16, 29, 0.86);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       border-bottom: 1px solid var(--md-sys-color-outline-variant);
@@ -1190,9 +1203,11 @@ const material3HTML = `<!DOCTYPE html>
 
     .m3-mobile-logo {
       display: none;
-      width: 32px;
-      height: 32px;
-      object-fit: contain;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1px solid rgba(245, 152, 121, 0.32);
     }
 
     .m3-top-title {
@@ -1207,20 +1222,20 @@ const material3HTML = `<!DOCTYPE html>
       align-items: center;
       gap: 6px;
       padding: 4px 12px;
-      background-color: rgba(166, 245, 181, 0.12);
-      border: 1px solid rgba(166, 245, 181, 0.3);
+      background-color: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.32);
       border-radius: var(--md-sys-shape-corner-full);
       font-size: 11px;
       font-weight: 600;
-      color: #A6F5B5;
+      color: var(--atlas-success-soft);
     }
 
     .m3-status-dot {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background-color: #30D158;
-      box-shadow: 0 0 8px #30D158;
+      background-color: var(--atlas-success);
+      box-shadow: 0 0 8px var(--atlas-success);
       animation: m3-pulse 2s infinite ease-in-out;
     }
 
@@ -1267,19 +1282,19 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     .m3-pill-btn.primary:hover {
-      background-color: #BDD6FF;
+      background-color: #F9B097;
       box-shadow: var(--md-sys-elevation-2);
     }
 
     .m3-pill-btn.vlc {
       background-color: var(--md-sys-color-tertiary-container);
       color: var(--md-sys-color-on-tertiary-container);
-      border-color: rgba(255, 183, 134, 0.3);
+      border-color: rgba(248, 180, 119, 0.32);
       font-weight: 600;
     }
 
     .m3-pill-btn.vlc:hover {
-      background-color: #8C4700;
+      background-color: #5F3E1D;
       box-shadow: var(--md-sys-elevation-2);
     }
 
@@ -1562,7 +1577,7 @@ const material3HTML = `<!DOCTYPE html>
       left: 0;
       right: 0;
       height: 80px;
-      background: linear-gradient(to top, rgba(14, 18, 25, 0.95), transparent);
+      background: linear-gradient(to top, rgba(10, 16, 29, 0.96), transparent);
       pointer-events: none;
     }
 
@@ -1595,7 +1610,7 @@ const material3HTML = `<!DOCTYPE html>
       border-radius: var(--md-sys-shape-corner-small);
       font-size: 11px;
       font-weight: 600;
-      color: #FFD60A;
+      color: var(--atlas-gold);
       display: flex;
       align-items: center;
       gap: 4px;
@@ -1677,14 +1692,14 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     .m3-card-btn.add-btn:hover {
-      background-color: #1A5296;
+      background-color: #613124;
       box-shadow: var(--md-sys-elevation-1);
     }
 
     .m3-card-btn.added {
-      background-color: rgba(48, 209, 88, 0.15);
-      border-color: rgba(48, 209, 88, 0.35);
-      color: #30D158;
+      background-color: rgba(52, 211, 153, 0.14);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: var(--atlas-success);
       cursor: default;
     }
 
@@ -1695,7 +1710,7 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     .m3-card-btn.vlc:hover {
-      background-color: #8C4700;
+      background-color: #5F3E1D;
       box-shadow: var(--md-sys-elevation-1);
     }
 
@@ -1706,7 +1721,7 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     .m3-card-btn.danger:hover {
-      background-color: rgba(255, 180, 171, 0.1);
+      background-color: rgba(239, 107, 107, 0.12);
     }
 
     /* Providers Grid & Cards */
@@ -2205,8 +2220,8 @@ const material3HTML = `<!DOCTYPE html>
   <div class="m3-app-root">
     <!-- Desktop Navigation Rail (>= 840px) -->
     <aside class="m3-nav-rail">
-      <div class="m3-rail-brand" title="Anthology">
-        <img src="/logo.png" class="m3-brand-logo" alt="Anthology Logo">
+      <div class="m3-rail-brand" title="Atlas">
+        <img src="/logo.png?v=atlas" class="m3-brand-logo" alt="Atlas Logo">
       </div>
       <nav class="m3-rail-nav">
         <button class="m3-rail-item active" onclick="switchTab('search')" id="railTabSearch" title="Keşfet ve Ara (⌘K)">
@@ -2252,8 +2267,8 @@ const material3HTML = `<!DOCTYPE html>
       <!-- Top App Bar -->
       <header class="m3-top-app-bar">
         <div class="m3-top-brand">
-          <img src="/logo.png" class="m3-mobile-logo" alt="Anthology">
-          <span class="m3-top-title">Anthology</span>
+          <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
+          <span class="m3-top-title">Atlas</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span>WebDAV Çevrimiçi</span>
@@ -2320,7 +2335,7 @@ const material3HTML = `<!DOCTYPE html>
             <div class="m3-banner-header">
               <div>
                 <div class="m3-banner-title">
-                  <span style="color:#FFB786;">🟠</span> VLC, Tablet, Telefon & TV Kolay Erişim
+                  <span style="color:var(--atlas-gold);">🟠</span> VLC, Tablet, Telefon & TV Kolay Erişim
                 </div>
                 <div class="m3-banner-desc">
                   Android VLC'de WebDAV tarayıcısı bulunmadığından içerikleri <strong>"▶ VLC'de Oynat"</strong> butonuyla doğrudan açabilir veya VLC <strong>Akışlar (Streams)</strong> sekmesine kütüphane M3U adresini ekleyebilirsiniz.
@@ -2374,7 +2389,7 @@ const material3HTML = `<!DOCTYPE html>
             <div class="m3-banner-header">
               <div>
                 <div class="m3-banner-title">
-                  <span style="color:#30D158;">📡</span> Anthology Canlı TV (M3U + Kool.ws + 5 Spor Motoru)
+                  <span style="color:var(--atlas-success);">📡</span> Atlas Canlı TV (M3U + Kool.ws + 5 Spor Motoru)
                 </div>
                 <div class="m3-banner-desc">
                   <strong>/live.m3u</strong> adresini VLC, Kodi, TiviMate veya IPTV oynatıcınıza ekleyebilir ya da <strong>/dav/Canli_TV/</strong> WebDAV klasörü üzerinden doğrudan açabilirsiniz.
@@ -2416,7 +2431,7 @@ const material3HTML = `<!DOCTYPE html>
         <section id="tab-providers" class="m3-tab-pane">
           <div class="m3-section-header">
             <h2 class="m3-section-title">Kayıtlı 34 Sağlayıcı Motoru</h2>
-            <span class="m3-section-subtitle">Anthology Akıllı Çözücü Aktif</span>
+            <span class="m3-section-subtitle">Atlas Akıllı Çözücü Aktif</span>
           </div>
           <div id="providersGrid" class="m3-providers-grid"></div>
         </section>
@@ -2461,7 +2476,7 @@ const material3HTML = `<!DOCTYPE html>
     <div class="m3-dialog" style="max-width: 440px;">
       <div class="m3-sheet-handle"></div>
       <div class="m3-dialog-header">
-        <div class="m3-dialog-title" id="authModalTitle">Anthology Hesabı</div>
+        <div class="m3-dialog-title" id="authModalTitle">Atlas Hesabı</div>
         <button class="m3-icon-btn" id="authModalClose" onclick="closeAuthModal()" title="Kapat">
           <svg class="m3-icon" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
         </button>
@@ -2480,7 +2495,7 @@ const material3HTML = `<!DOCTYPE html>
             <label class="m3-text-field-label" for="authPassword">Şifre</label>
             <input type="password" id="authPassword" class="m3-text-field-input" required autocomplete="current-password">
           </div>
-          <div id="authErrorMsg" style="display:none; color:var(--md-sys-color-error); font-size:12.5px; background:rgba(255,180,171,0.12); padding:10px 14px; border-radius:8px;"></div>
+          <div id="authErrorMsg" style="display:none; color:var(--md-sys-color-error); font-size:12.5px; background:rgba(239,107,107,0.12); padding:10px 14px; border-radius:8px;"></div>
           <button type="submit" class="m3-pill-btn primary m3-ripple-container" style="height:46px; justify-content:center; margin-top:8px;">
             <span id="authSubmitText">Giriş Yap</span>
           </button>
@@ -2777,7 +2792,7 @@ const material3HTML = `<!DOCTYPE html>
       const isLogin = mode === 'login';
       document.getElementById('authTabLogin').classList.toggle('active', isLogin);
       document.getElementById('authTabRegister').classList.toggle('active', !isLogin);
-      document.getElementById('authModalTitle').textContent = isLogin ? 'Anthology Girişi' : 'Yeni Hesap Oluştur';
+      document.getElementById('authModalTitle').textContent = isLogin ? 'Atlas Girişi' : 'Yeni Hesap Oluştur';
       document.getElementById('authSubmitText').textContent = isLogin ? 'Giriş Yap' : 'Hesap Oluştur ve Başla';
       document.getElementById('authErrorMsg').style.display = 'none';
     }
@@ -2928,7 +2943,7 @@ const material3HTML = `<!DOCTYPE html>
       if (isMultiUser && authToken) {
         playlistUrl += '?token=' + encodeURIComponent(authToken);
       }
-      openInVLC(playlistUrl, 'Anthology Kütüphanesi');
+      openInVLC(playlistUrl, 'Atlas Kütüphanesi');
     }
 
     function playMovieInVLC(itemId) {
@@ -3098,7 +3113,7 @@ const material3HTML = `<!DOCTYPE html>
           '<div class="m3-card-body">' +
             '<div>' +
               '<div class="m3-card-title" title="' + escapeHtml(it.title) + '">' + escapeHtml(it.title) + '</div>' +
-              '<div class="m3-card-meta"><span>' + (it.year || 'N/A') + '</span> • <span style="color:#A6F5B5; font-weight:600;">' + workInfo + '</span></div>' +
+              '<div class="m3-card-meta"><span>' + (it.year || 'N/A') + '</span> • <span style="color:var(--atlas-success-soft); font-weight:600;">' + workInfo + '</span></div>' +
             '</div>' +
             '<div>' +
               '<label style="font-size:10.5px; color:var(--md-sys-color-on-surface-variant); display:block; margin-bottom:4px;">Oynatma Kaynağı:</label>' +
@@ -3169,7 +3184,7 @@ const material3HTML = `<!DOCTYPE html>
         await loadLibrary();
 
         const bestQual = sources[0].quality || '1080p';
-        let html = '<div class="m3-source-row" style="border-color: rgba(48, 209, 88, 0.4); background: rgba(48, 209, 88, 0.08);">' +
+        let html = '<div class="m3-source-row" style="border-color: rgba(52, 211, 153, 0.4); background: rgba(52, 211, 153, 0.08);">' +
           '<div class="m3-source-row-info">' +
             '<div class="m3-source-row-name">⚡ Otomatik En İyi (Akıllı Öncelik) <span class="m3-status-chip" style="font-size:10px; padding:2px 8px;">' + bestQual + '</span></div>' +
             '<div class="m3-source-row-sub">Orijinal ses ve Türkçe altyazı öncelikli olarak tüm kaynaklar arasından otomatik seçer</div>' +
@@ -3213,7 +3228,7 @@ const material3HTML = `<!DOCTYPE html>
                 const aLbl = v.audio_label || (v.audio_type === 'dub' ? '🎙️ Türkçe Dublaj' : '💬 Türkçe Altyazı');
                 const qList = (v.available_qualities && v.available_qualities.length > 0) ? v.available_qualities : [v.quality];
                 const qChips = qList.map(q => {
-                  return '<button class="m3-chip m3-ripple-container" style="height:22px; font-size:10px; padding:0 8px; cursor:pointer; background:rgba(168,199,250,0.12); border:1px solid rgba(168,199,250,0.3); color:var(--md-sys-color-primary);" onclick="playModalCurrentInVLC(\'' + grp.provider_id + '\', \'' + v.audio_type + '\', \'' + q + '\')" title="' + escapeHtml(q) + ' çözünürlüğünde VLC\'de Aç">' +
+                  return '<button class="m3-chip m3-ripple-container" style="height:22px; font-size:10px; padding:0 8px; cursor:pointer; background:rgba(245,152,121,0.14); border:1px solid rgba(245,152,121,0.35); color:var(--md-sys-color-primary);" onclick="playModalCurrentInVLC(\'' + grp.provider_id + '\', \'' + v.audio_type + '\', \'' + q + '\')" title="' + escapeHtml(q) + ' çözünürlüğünde VLC\'de Aç">' +
                     escapeHtml(q) +
                   '</button>';
                 }).join('');
@@ -3548,7 +3563,7 @@ const material3HTML = `<!DOCTYPE html>
     function openLivePlaylistInVLC() {
       let url = getReachableBaseOrigin() + '/live.m3u';
       if (isMultiUser && authToken) url += '?token=' + encodeURIComponent(authToken);
-      openInVLC(url, 'Anthology Canlı TV');
+      openInVLC(url, 'Atlas Canlı TV');
     }
 
     function playLiveInVLC(channelId, channelName, sourceName) {

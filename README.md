@@ -10,7 +10,7 @@ It runs only the embedded Go media engine (`anthology-dav`) inside an Android Fo
 
 - **Simple 4-tab UI** (Soft Sunrise & Midnight Navy theme with Dark/Light modes, 4 accent palettes, English & Turkish strings, and D-pad focus support for Android TV boxes):
   - **Status**: One-tap **Start / Stop / Restart**, live uptime counter, engine health counts (**Providers**, **Live Channels**, **Library**, plus an inline summary pill linking to extra backup mirrors/channels), network interface switcher (**Wi-Fi / LAN**, **Ethernet**, **Tailscale**, **VPN**, **Localhost**), and one-tap **Copy / Share / Open** actions for every endpoint.
-  - **Streams**: Live channel backup & playlist manager — toggle curated public free-to-air (FTA) playlists (`iptv-org` Turkey/Azerbaijan/Cyprus and `Free-TV/IPTV` Turkey/Azerbaijan), add custom remote M3U/M3U8 URLs, or import local `.m3u`/`.m3u8` files (up to 6 MB), choose whether unmatched channels are appended or merged as backups only, and hot-reload the live catalog without restarting the server. Also includes expanded built-in official broadcaster CDN backup mirrors (`verifiedLiveBackups`).
+  - **Streams**: Live channel backup & playlist manager — toggle curated public free-to-air (FTA) playlists (`iptv-org` Turkey/Azerbaijan/Cyprus and `Free-TV/IPTV` Turkey/Azerbaijan/Bulgaria), add custom remote M3U/M3U8 URLs, or import local `.m3u`/`.m3u8` files (up to 6 MB), choose whether unmatched channels are appended or merged as backups only, and hot-reload the live catalog without restarting the server. Also includes expanded built-in official broadcaster CDN backup mirrors (`verifiedLiveBackups`).
   - **Settings**: Bind address toggle (`0.0.0.0` LAN vs `127.0.0.1` localhost), configurable port (`1024–65535`, default `8085`), optional **HTTP Basic Auth** for non-loopback clients (with password visibility toggle and random password generator), auto-start on app launch, opt-in start on device boot, CPU & Wi-Fi wake locks, and a quick link to Android battery optimization settings.
   - **Logs**: Live monospace tail of the last 250 lines emitted by the embedded `anthology-dav` engine with auto-scroll, copy, and clear.
 - **Persistent Foreground Service**: Keeps running in the background with **Restart** and **Stop** actions right in the notification, handles `START_STICKY` restarts using saved DataStore settings, and handles Android 15 `dataSync` timeout callbacks cleanly.
@@ -24,7 +24,7 @@ When bound to `http://<device-ip>:8085`:
 | Endpoint | Purpose |
 | --- | --- |
 | `http://<ip>:8085` | External Server URL for **Atlas** (`atlas-android`) |
-| `http://<ip>:8085/` | Built-in Anthology Web UI |
+| `http://<ip>:8085/` | Built-in Atlas Web UI |
 | `http://<ip>:8085/dav/` | WebDAV root (Kodi, Infuse, Nova, VidHub) |
 | `http://<ip>:8085/playlist.m3u` | VOD M3U playlist (VLC & M3U players) |
 | `http://<ip>:8085/live.m3u` | Live TV M3U playlist |

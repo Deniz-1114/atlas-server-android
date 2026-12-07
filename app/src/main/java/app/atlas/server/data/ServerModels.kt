@@ -102,6 +102,12 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         title = "iptv-org · Cyprus",
         subtitle = "streams/cy.m3u — BRT & Cypriot FTA streams",
         defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "freetv_bg",
+        title = "Free-TV · Bulgaria",
+        subtitle = "playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1",
+        defaultEnabled = false
     )
 )
 
