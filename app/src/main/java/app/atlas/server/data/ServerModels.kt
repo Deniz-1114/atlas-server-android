@@ -2,6 +2,8 @@ package app.atlas.server.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.net.URI
 import java.security.SecureRandom
 import java.util.Locale
 
@@ -43,6 +45,118 @@ fun formatUptime(totalSeconds: Long): String {
     }
 }
 
+fun isValidHttpUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+    return runCatching {
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase(Locale.US)
+        (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+    }.getOrDefault(false)
+}
+
+fun deriveSourceNameFromUrl(raw: String): String = runCatching {
+    val uri = URI(raw.trim())
+    val segment = uri.path.orEmpty().trimEnd('/').substringAfterLast('/')
+    when {
+        segment.isNotBlank() -> segment.removeSuffix(".m3u8").removeSuffix(".m3u").ifBlank { segment }
+        !uri.host.isNullOrBlank() -> uri.host
+        else -> "Custom M3U"
+    }
+}.getOrDefault("Custom M3U")
+
+data class BuiltinPlaylistPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val defaultEnabled: Boolean
+)
+
+val BUILTIN_PLAYLIST_PRESETS = listOf(
+    BuiltinPlaylistPreset(
+        id = "iptv_org_tr",
+        title = "iptv-org · Turkey",
+        subtitle = "streams/tr.m3u — public Turkish FTA streams & mirrors",
+        defaultEnabled = true
+    ),
+    BuiltinPlaylistPreset(
+        id = "freetv_tr",
+        title = "Free-TV · Turkey",
+        subtitle = "playlist_turkey.m3u8 — official TRT broadcaster feeds",
+        defaultEnabled = true
+    ),
+    BuiltinPlaylistPreset(
+        id = "freetv_az",
+        title = "Free-TV · Azerbaijan",
+        subtitle = "playlist_azerbaijan.m3u8 — CBC Sport, AZTV, İctimai TV",
+        defaultEnabled = true
+    ),
+    BuiltinPlaylistPreset(
+        id = "iptv_org_az",
+        title = "iptv-org · Azerbaijan",
+        subtitle = "streams/az.m3u — extra Azerbaijani FTA streams",
+        defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "iptv_org_cy",
+        title = "iptv-org · Cyprus",
+        subtitle = "streams/cy.m3u — BRT & Cypriot FTA streams",
+        defaultEnabled = false
+    )
+)
+
+val DEFAULT_ENABLED_BUILTINS: List<String> =
+    BUILTIN_PLAYLIST_PRESETS.filter { it.defaultEnabled }.map { it.id }
+
+val AtlasJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+@Serializable
+data class CustomM3USource(
+    val id: String,
+    val name: String,
+    val kind: String = "url", // "url" or "file"
+    val url: String = "",
+    @SerialName("file_name") val fileName: String = "",
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class ExtraSourcesConfig(
+    @SerialName("include_new_channels") val includeNewChannels: Boolean = true,
+    @SerialName("enabled_builtins") val enabledBuiltins: List<String> = DEFAULT_ENABLED_BUILTINS,
+    @SerialName("custom_sources") val customSources: List<CustomM3USource> = emptyList()
+)
+
+@Serializable
+data class SourceMergeResult(
+    val id: String = "",
+    val name: String = "",
+    val kind: String = "",
+    val enabled: Boolean = false,
+    @SerialName("backups_added") val backupsAdded: Int = 0,
+    @SerialName("channels_added") val channelsAdded: Int = 0,
+    @SerialName("total_entries") val totalEntries: Int = 0,
+    @SerialName("from_cache") val fromCache: Boolean = false,
+    val error: String = "",
+    @SerialName("updated_at") val updatedAt: Long = 0L
+)
+
+@Serializable
+data class CatalogStats(
+    @SerialName("base_channels") val baseChannels: Int = 0,
+    @SerialName("extra_channels") val extraChannels: Int = 0,
+    @SerialName("extra_backups") val extraBackups: Int = 0,
+    @SerialName("total_channels") val totalChannels: Int = 0,
+    @SerialName("active_sources") val activeSources: Int = 0,
+    @SerialName("include_new_channels") val includeNewChannels: Boolean = true,
+    val sources: List<SourceMergeResult> = emptyList()
+)
+
 data class ServerSettings(
     val bindLan: Boolean = true,
     val port: Int = DEFAULT_PORT,
@@ -53,7 +167,10 @@ data class ServerSettings(
     val startOnBoot: Boolean = false,
     val keepAwake: Boolean = true,
     val themeMode: String = "dark",
-    val colorPalette: String = "coral"
+    val colorPalette: String = "coral",
+    val includeNewExtraChannels: Boolean = true,
+    val enabledBuiltinPlaylists: List<String> = DEFAULT_ENABLED_BUILTINS,
+    val customM3USources: List<CustomM3USource> = emptyList()
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"
@@ -69,6 +186,12 @@ data class ServerSettings(
 
     val effectivePassword: String
         get() = if (effectiveAuthActive) lanPassword else ""
+
+    fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
+        includeNewChannels = includeNewExtraChannels,
+        enabledBuiltins = enabledBuiltinPlaylists,
+        customSources = customM3USources
+    )
 }
 
 enum class ServerPhase {
@@ -105,6 +228,9 @@ data class ServerHealth(
     @SerialName("provider_count") val providerCount: Int = 0,
     @SerialName("library_count") val libraryCount: Int = 0,
     @SerialName("live_channels_count") val liveChannelsCount: Int = 0,
+    @SerialName("extra_backups_count") val extraBackupsCount: Int = 0,
+    @SerialName("extra_channels_count") val extraChannelsCount: Int = 0,
+    @SerialName("active_extra_sources_count") val activeExtraSourcesCount: Int = 0,
     @SerialName("webdav_url") val webdavUrl: String = "",
     @SerialName("playlist_url") val playlistUrl: String = "",
     @SerialName("live_playlist_url") val livePlaylistUrl: String = "",

@@ -4,6 +4,7 @@
 
     <!-- Tabs -->
     <string name="tab_status">Durum</string>
+    <string name="tab_streams">Akışlar</string>
     <string name="tab_settings">Ayarlar</string>
     <string name="tab_logs">Kayıtlar</string>
 
@@ -47,6 +48,42 @@
     <string name="stats_title">Motor Durumu</string>
     <string name="stats_waiting">Sağlık kontrolü bekleniyor…</string>
     <string name="stats_offline">Sağlayıcı ve kanal durumunu görmek için sunucuyu başlatın.</string>
+    <string name="stats_extra_summary">+%1$d yedek akış • +%2$d ekstra kanal</string>
+    <string name="stats_manage_streams">Yönet</string>
+
+    <!-- Streams Tab -->
+    <string name="streams_overview_title">Canlı Kanal Akışları</string>
+    <string name="streams_overview_desc">Açık ücretsiz (FTA) yedek listelerini ve kendi M3U listelerinizi sunucuyu yeniden başlatmadan kataloğa birleştirin.</string>
+    <string name="streams_stat_base">Temel</string>
+    <string name="streams_stat_mirrors">+Yedek</string>
+    <string name="streams_stat_extra">+Kanal</string>
+    <string name="streams_refresh">Listeleri Yenile</string>
+    <string name="streams_refreshing">Yenileniyor…</string>
+    <string name="streams_refreshed">Katalog yenilendi: +%1$d yedek, +%2$d kanal.</string>
+    <string name="streams_include_new_title">Eşleşmeyen yeni kanalları ekle</string>
+    <string name="streams_include_new_desc">Temel katalogda olmayan kanalları da ekler. Yalnızca mevcut kanallara yedek eklemek için kapatın.</string>
+    <string name="streams_builtins_title">Açık Ücretsiz (FTA) Listeler</string>
+    <string name="streams_builtins_desc">Açık kaynaklı resmi yayın listeleri ve gömülü resmi yayıncı CDN yedekleri (TRT, Kanal D, ATV, CBC Sport ve daha fazlası).</string>
+    <string name="streams_custom_title">Özel M3U Listeleri</string>
+    <string name="streams_custom_desc">Uzak M3U/M3U8 bağlantısı ekleyin veya cihazdan yerel .m3u dosyası içe aktarın.</string>
+    <string name="streams_name_label">Etiket (isteğe bağlı)</string>
+    <string name="streams_url_label">Liste Adresi (http:// veya https://)</string>
+    <string name="streams_add_url">Adres Ekle</string>
+    <string name="streams_import_file">.m3u İçe Aktar</string>
+    <string name="streams_empty_custom">Henüz özel liste eklenmedi.</string>
+    <string name="streams_result_ok">+%1$d yedek • +%2$d kanal</string>
+    <string name="streams_result_cached">Önbellek</string>
+    <string name="streams_result_error">Hata: %1$s</string>
+    <string name="streams_url_invalid">Geçerli bir http:// veya https:// liste adresi girin.</string>
+    <string name="streams_url_duplicate">Bu liste adresi zaten ekli.</string>
+    <string name="streams_added">Liste eklendi: %1$s</string>
+    <string name="streams_removed">Liste kaldırıldı: %1$s</string>
+    <string name="streams_remove_cd">Listeyi kaldır</string>
+    <string name="streams_import_invalid">Seçilen dosya geçerli #EXTINF M3U kayıtları içermiyor.</string>
+    <string name="streams_import_too_large">Liste dosyası 6 MB sınırından büyük.</string>
+    <string name="streams_import_failed">Dosya içe aktarılamadı: %1$s</string>
+    <string name="streams_kind_file">Yerel dosya • %1$s</string>
+    <string name="streams_note">Ek akışlar Atlas içinde seçilebilir yedek kaynaklar olarak /api/live/sources, /live.m3u ve /dav/Canli_TV/ uç noktalarında görünür.</string>
 
     <!-- Network & Endpoints -->
     <string name="endpoints_title">Adresler ve Uç Noktalar</string>

@@ -1,10 +1,17 @@
 package app.atlas.server
 
+import app.atlas.server.data.AtlasJson
+import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
+import app.atlas.server.data.deriveSourceNameFromUrl
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
+import app.atlas.server.data.isValidHttpUrl
 import app.atlas.server.data.isValidLanCredentials
 import app.atlas.server.data.isValidPort
 import app.atlas.server.data.parsePort
@@ -86,5 +93,90 @@ class ServerConfigTest {
         assertEquals(NetworkKind.ETHERNET, NetworkUtils.classifyInterface("eth0", "192.168.1.50"))
         assertEquals(NetworkKind.TAILSCALE, NetworkUtils.classifyInterface("tun0", "100.87.104.11"))
         assertEquals(NetworkKind.VPN, NetworkUtils.classifyInterface("wg0", "10.8.0.2"))
+    }
+
+    @Test
+    fun httpUrlValidationAndNameDerivationWork() {
+        assertTrue(isValidHttpUrl("https://example.com/playlist.m3u8"))
+        assertTrue(isValidHttpUrl("http://192.168.1.50:8080/live.m3u"))
+        assertFalse(isValidHttpUrl(""))
+        assertFalse(isValidHttpUrl("file:///sdcard/list.m3u"))
+        assertFalse(isValidHttpUrl("ftp://example.com/list.m3u"))
+        assertFalse(isValidHttpUrl("https:///missing-host.m3u"))
+        assertFalse(isValidHttpUrl("not a url"))
+
+        assertEquals("turkey", deriveSourceNameFromUrl("https://example.com/streams/turkey.m3u8?token=abc"))
+        assertEquals("my_channels", deriveSourceNameFromUrl("https://example.com/my_channels.m3u"))
+        assertEquals("iptv.example.com", deriveSourceNameFromUrl("https://iptv.example.com/"))
+    }
+
+    @Test
+    fun extraSourcesConfigEncodesDefaultBooleansAndRoundTrips() {
+        val settings = ServerSettings(
+            includeNewExtraChannels = true,
+            enabledBuiltinPlaylists = listOf("freetv_tr", "iptv_org_tr"),
+            customM3USources = listOf(
+                CustomM3USource(
+                    id = "url_abc123",
+                    name = "My FTA List",
+                    kind = "url",
+                    url = "https://example.com/fta.m3u",
+                    enabled = true
+                )
+            )
+        )
+        val encoded = AtlasJson.encodeToString(ExtraSourcesConfig.serializer(), settings.toExtraSourcesConfig())
+        // encodeDefaults = true is critical so Go does not see omitted booleans as false.
+        assertTrue(encoded.contains("\"include_new_channels\":true"))
+        assertTrue(encoded.contains("\"enabled\":true"))
+        assertTrue(encoded.contains("\"enabled_builtins\":[\"freetv_tr\",\"iptv_org_tr\"]"))
+
+        val decoded = AtlasJson.decodeFromString(ExtraSourcesConfig.serializer(), encoded)
+        assertTrue(decoded.includeNewChannels)
+        assertEquals(listOf("freetv_tr", "iptv_org_tr"), decoded.enabledBuiltins)
+        assertEquals(1, decoded.customSources.size)
+        assertEquals("My FTA List", decoded.customSources.first().name)
+    }
+
+    @Test
+    fun catalogStatsAndHealthDecodeExtraFields() {
+        val statsJson = """
+            {
+              "base_channels": 388,
+              "extra_channels": 91,
+              "extra_backups": 84,
+              "total_channels": 479,
+              "active_sources": 3,
+              "include_new_channels": true,
+              "sources": [
+                {
+                  "id": "iptv_org_tr",
+                  "name": "iptv-org Turkey (FTA)",
+                  "kind": "builtin",
+                  "enabled": true,
+                  "backups_added": 83,
+                  "channels_added": 91,
+                  "total_entries": 222,
+                  "from_cache": false,
+                  "error": "",
+                  "updated_at": 1765000000
+                }
+              ]
+            }
+        """.trimIndent()
+        val stats = AtlasJson.decodeFromString(CatalogStats.serializer(), statsJson)
+        assertEquals(388, stats.baseChannels)
+        assertEquals(91, stats.extraChannels)
+        assertEquals(84, stats.extraBackups)
+        assertEquals(479, stats.totalChannels)
+        assertEquals(1, stats.sources.size)
+        assertEquals("iptv_org_tr", stats.sources.first().id)
+
+        val healthJson = """{"status":"ok","provider_count":6,"live_channels_count":479,"library_count":12,"extra_backups_count":84,"extra_channels_count":91,"active_extra_sources_count":3}"""
+        val health = AtlasJson.decodeFromString(ServerHealth.serializer(), healthJson)
+        assertEquals(479, health.liveChannelsCount)
+        assertEquals(84, health.extraBackupsCount)
+        assertEquals(91, health.extraChannelsCount)
+        assertEquals(3, health.activeExtraSourcesCount)
     }
 }

@@ -130,6 +130,10 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveSources(w, r)
 	case path == "/live/epg" && r.Method == http.MethodGet:
 		h.handleLiveEPG(w, r)
+	case path == "/live/extra-sources" && r.Method == http.MethodGet:
+		h.handleLiveExtraSources(w, r)
+	case path == "/live/reload" && r.Method == http.MethodPost:
+		h.handleLiveReload(w, r)
 	case path == "/tmdb/home" && r.Method == http.MethodGet:
 		h.handleTMDBHome(w, r)
 	case path == "/tmdb/details" && r.Method == http.MethodGet:
@@ -632,6 +636,24 @@ func (h *Handler) handleLiveSources(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"channel": ch,
 		"sources": sources,
+	})
+}
+
+func (h *Handler) handleLiveExtraSources(w http.ResponseWriter, r *http.Request) {
+	_ = live.GetChannels(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"config":  live.GetExtraSourcesConfig(),
+		"stats":   live.GetCatalogStats(),
+		"presets": live.BuiltinExtraSources(),
+	})
+}
+
+func (h *Handler) handleLiveReload(w http.ResponseWriter, r *http.Request) {
+	_, stats := live.ReloadChannels(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"stats":  stats,
 	})
 }
 

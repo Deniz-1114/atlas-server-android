@@ -16,6 +16,9 @@ import androidx.core.app.NotificationCompat
 import app.atlas.server.AtlasServerApp
 import app.atlas.server.MainActivity
 import app.atlas.server.R
+import app.atlas.server.data.AtlasJson
+import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
@@ -154,6 +157,8 @@ class AtlasServerService : Service() {
                 Mobile.stopServer()
             }
             releaseLocks()
+
+            syncExtraSources(applicationContext, settings.toExtraSourcesConfig())
 
             Mobile.startServerWithAuth(
                 filesDir.absolutePath,
@@ -404,5 +409,24 @@ class AtlasServerService : Service() {
         fun clearLogs() {
             runCatching { Mobile.clearLogs() }
         }
+
+        fun syncExtraSources(context: Context, config: ExtraSourcesConfig) {
+            runCatching {
+                val payload = AtlasJson.encodeToString(ExtraSourcesConfig.serializer(), config)
+                Mobile.configureExtraSources(context.filesDir.absolutePath, payload)
+            }
+        }
+
+        fun reloadLiveCatalog(context: Context): CatalogStats? = runCatching {
+            val raw = Mobile.reloadLiveCatalog(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(CatalogStats.serializer(), raw)
+        }.getOrNull()
+
+        fun getExtraSourcesStats(): CatalogStats? = runCatching {
+            val raw = Mobile.getExtraSourcesStats()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(CatalogStats.serializer(), raw)
+        }.getOrNull()
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -376,5 +377,106 @@ fun SettingToggleRow(
                 uncheckedBorderColor = colors.cardBorder
             )
         )
+    }
+}
+
+@Composable
+fun CompactTabButton(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AtlasThemeTokens.colors
+    var focused by remember { mutableStateOf(false) }
+
+    val bgColor = when {
+        selected -> colors.accent
+        focused -> colors.surfaceVariant
+        else -> Color.Transparent
+    }
+    val fgColor = when {
+        selected -> colors.onAccent
+        focused -> colors.textPrimary
+        else -> colors.textSecondary
+    }
+    val borderColor = when {
+        focused -> colors.textPrimary
+        selected -> colors.accent
+        else -> Color.Transparent
+    }
+
+    Surface(
+        shape = AtlasShapes.Control,
+        color = bgColor,
+        border = if (focused || selected) BorderStroke(if (focused) 2.dp else 1.dp, borderColor) else null,
+        modifier = modifier
+            .clip(AtlasShapes.Control)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                contentDescription = label
+            }
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 7.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                color = fgColor,
+                fontSize = 11.sp,
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun MetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = AtlasThemeTokens.colors
+    Surface(
+        shape = AtlasShapes.Tile,
+        color = colors.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.7f)),
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = value,
+                color = accent,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"anthology-dav/providers"
@@ -19,13 +20,111 @@ import (
 
 const liveStreamCacheTTL = 45 * time.Second
 
-var verifiedLiveBackups = map[string]string{
-	"trtspor":       "https://tv-trtspor1.medya.trt.com.tr/master.m3u8",
-	"trtsporyildiz": "https://tv-trtspor2.medya.trt.com.tr/master.m3u8",
-	"trt1":          "https://tv-trt1.medya.trt.com.tr/master.m3u8",
-	"aspor":         "https://trkvz-live.ercdn.net/asportv/asportv.m3u8",
-	"fbtv":          "http://1hskrdto.rocketcdn.com/fenerbahcetv.smil/playlist.m3u8",
-	"tv85":          "https://tv8.daioncdn.net/tv8bucuk/tv8bucuk.m3u8?app=tv8bucuk_web&ce=3",
+var liveCacheEpoch atomic.Int64
+
+func bumpLiveCacheEpoch() {
+	liveCacheEpoch.Add(1)
+}
+
+// verifiedLiveBackups holds official / public free-to-air broadcaster CDN mirror URLs
+// keyed by normalized canonical channel key (see normalizeExtraKey).
+var verifiedLiveBackups = map[string][]string{
+	// TRT family (official medya.trt.com.tr & Daion CDNs)
+	"trt1":            {"https://tv-trt1.medya.trt.com.tr/master.m3u8", "https://trt.daioncdn.net/trt-1/master.m3u8?app=clean"},
+	"trt2":            {"https://tv-trt2.medya.trt.com.tr/master.m3u8"},
+	"trthaber":        {"https://tv-trthaber.medya.trt.com.tr/master.m3u8"},
+	"trtspor":         {"https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "https://trt.daioncdn.net/trtspor/master.m3u8?app=web&platform=trtspor"},
+	"trtsporyildiz":   {"https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "https://trt.daioncdn.net/trtspor-yildiz/master.m3u8?app=web&platform=trtspor"},
+	"trtbelgesel":     {"https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "https://tv-trtbelgesel-dai.medya.trt.com.tr/master.m3u8"},
+	"trtcocuk":        {"https://tv-trtcocuk.medya.trt.com.tr/master.m3u8"},
+	"trtdiyanetcocuk": {"https://tv-trtdiyanetcocuk.medya.trt.com.tr/master.m3u8"},
+	"trtmuzik":        {"https://tv-trtmuzik.medya.trt.com.tr/master.m3u8"},
+	"trtavaz":         {"https://tv-trtavaz.medya.trt.com.tr/master.m3u8"},
+	"trtkurdi":        {"https://tv-trtkurdi.medya.trt.com.tr/master.m3u8"},
+	"trtarabi":        {"https://tv-trtarabi.medya.trt.com.tr/master.m3u8"},
+	"trtworld":        {"https://tv-trtworld.medya.trt.com.tr/master.m3u8"},
+	"trtturk":         {"https://tv-trtturk.medya.trt.com.tr/master.m3u8", "https://r.eu.cdn-redge.media/livehls/oeu/mt/live/trt_turk/live.livx/playlist.m3u8"},
+	"trtgenc":         {"https://tv-trtgenc.medya.trt.com.tr/master.m3u8"},
+	"trtebailkokul":   {"https://tv-e-okul00.medya.trt.com.tr/master.m3u8"},
+	"trtebaortaokul":  {"https://tv-e-okul01.medya.trt.com.tr/master.m3u8"},
+	"trtebalise":      {"https://tv-e-okul02.medya.trt.com.tr/master.m3u8"},
+	"tbmmtv":          {"https://meclistv-live.ercdn.net/meclistv/meclistv.m3u8", "https://tv-trt3.live.trt.com.tr/master.m3u8"},
+
+	// National Turkish FTA channels
+	"atv":          {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv.m3u8", "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_1080p.m3u8"},
+	"kanald":       {"https://demiroren.daioncdn.net/kanald/kanald.m3u8?app=kanald_web&ce=3"},
+	"showtv":       {"https://rmtftbjlne.turknet.ercdn.net/bpeytmnqyp/showtv/showtv_1080p.m3u8"},
+	"showturk":     {"https://rmtftbjlne.turknet.ercdn.net/bpeytmnqyp/showturk/showturk.m3u8"},
+	"startv":       {"https://dogus.daioncdn.net/startv/startv_720p.m3u8?app=a20ac41e-bdc3-4aa1-934d-26b484480ac9&ce=3&sid=8l4w3lst4co5"},
+	"now":          {"https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv_720p.m3u8"},
+	"tv8":          {"https://tv8.daioncdn.net/tv8/tv8.m3u8?app=7ddc255a-ef47-4e81-ab14-c0e5f2949788"},
+	"tv85":         {"https://tv8.daioncdn.net/tv8bucuk/tv8bucuk.m3u8?app=tv8bucuk_web&ce=3"},
+	"kanal7":       {"https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "https://kanal7.blutv.com/blutv_kanal7_live/live.m3u8"},
+	"kanal7avrupa": {"https://livetv.radyotvonline.net/kanal7live/kanal7avr/playlist.m3u8"},
+	"beyaztv":      {"https://mn-nl.mncdn.com/blutv_beyaztv2/live.m3u8", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv_720p.m3u8"},
+	"a2":           {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/a2tv/a2tv.m3u8"},
+	"tv360":        {"https://turkmedya-live.ercdn.net/tv360/tv360.m3u8"},
+	"eurod":        {"https://live.duhnet.tv/S2/HLS_LIVE/eurodnp/playlist.m3u8"},
+	"diyanettv":    {"https://eustr73.mediatriple.net/videoonlylive/mtikoimxnztxlive/broadcast_5e3bf95a47e07.smil/playlist.m3u8"},
+
+	// News, business & documentary FTA
+	"ntv":          {"https://dogus.daioncdn.net/ntv/ntv.m3u8?app=ntv_web"},
+	"ahaber":       {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/ahaber/ahaber.m3u8"},
+	"apara":        {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/apara/apara.m3u8"},
+	"haberturk":    {"https://tv.ensonhaber.com/haberturk/haberturk.m3u8"},
+	"halktv":       {"https://halktv-live.daioncdn.net/halktv/halktv.m3u8"},
+	"tele1":        {"https://tele1-live.ercdn.net/tele1/tele1.m3u8"},
+	"tgrthaber":    {"https://canli.tgrthaber.com/tgrt.m3u8", "https://b01c02nl.mediatriple.net/videoonlylive/mtsxxkzwwuqtglive/broadcast_5fe4598be8e5d.smil/playlist.m3u8"},
+	"tgrtbelgesel": {"https://b01c02nl.mediatriple.net/videoonlylive/mtsxxkzwwuqtglive/broadcast_5fe462afc6a0e.smil/playlist.m3u8"},
+	"bloomberght":  {"https://ciner-live.daioncdn.net/bloomberght/bloomberght.m3u8", "https://tv.ensonhaber.com/bloomberght/bloomberght.m3u8"},
+	"haberglobal":  {"https://tv.ensonhaber.com/haberglobal/haberglobal.m3u8"},
+	"kanal24":      {"https://tv.ensonhaber.com/tv24/tv24.m3u8"},
+	"tvnet":        {"https://tvnet-live.lg.mncdn.com/tvnet/tvnet/playlist.m3u8"},
+	"ekoturk":      {"https://cdn.ekoturk.net/hls/master.m3u8"},
+	"benguturk":    {"https://tv.ensonhaber.com/benguturk/benguturk.m3u8"},
+	"flashhaber":   {"https://b01c02nl.mediatriple.net/videoonlylive/mtyycglqauzjhlive/broadcast_67c053c48829f.smil/playlist.m3u8"},
+	"cnbce":        {"https://hnpsechtsc.turknet.ercdn.net/xpnvudnlsv/cnbc-e/cnbc-e.m3u8"},
+
+	// Kids, music & FTA sports
+	"aspor":        {"https://trkvz-live.ercdn.net/asportv/asportv.m3u8", "https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8"},
+	"fbtv":         {"http://1hskrdto.rocketcdn.com/fenerbahcetv.smil/playlist.m3u8"},
+	"minikacocuk":  {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/minikago_cocuk/minikago_cocuk.m3u8"},
+	"minikago":     {"https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/minikago/minikago.m3u8"},
+	"dreamturk":    {"https://live.duhnet.tv/S2/HLS_LIVE/dreamturknp/playlist.m3u8"},
+	"kralpop":      {"https://dogus-live.daioncdn.net/kralpoptv/playlist.m3u8"},
+	"powertv":      {"https://livetv.powerapp.com.tr/powerTV/powerhd.smil/playlist.m3u8", "https://live.artidijitalmedya.com/artidijital_powertv/powertv/playlist.m3u8"},
+	"powerturk":    {"https://livetv.powerapp.com.tr/powerturkTV/powerturkhd.smil/playlist.m3u8", "https://live.artidijitalmedya.com/artidijital_powerturktv/powerturktv/playlist.m3u8", "https://mn-nl.mncdn.com/blutv_powerturk/smil:powerturk_sd.smil/playlist.m3u8"},
+	"nr1":          {"https://b01c02nl.mediatriple.net/videoonlylive/mtkgeuihrlfwlive/broadcast_5c9e17cd59e8b.smil/playlist.m3u8", "https://mn-nl.mncdn.com/blutv_nr12/live.m3u8"},
+
+	// Azerbaijan & Cyprus public FTA
+	"cbcsport":     {"https://mn-nl.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8", "https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8"},
+	"aztv":         {"https://str.yodacdn.net/azertv/index.m3u8"},
+	"ictimaitv":    {"https://live.itv.az/itv.m3u8"},
+	"bakutv":       {"https://rtmp.baku.tv/hls/bakutv.m3u8"},
+	"xezertv":      {"https://xezer.tvstream.az/hls/stream/index.m3u8", "https://xezer.tvstream.az/hls/stream/main_stream.m3u8"},
+	"medeniyyettv": {"https://str.yodacdn.net/medeniyyettele/index.m3u8"},
+	"brt1":         {"https://edge.kuzeykibrissmart.tv/brt1hd/bant1/chunks.m3u8"},
+}
+
+func lookupVerifiedBackups(channelID, channelName string) []string {
+	keys := []string{
+		normalizeExtraKey(channelID),
+		normalizeExtraKey(channelName),
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		for _, u := range verifiedLiveBackups[k] {
+			if u != "" && !seen[u] {
+				seen[u] = true
+				out = append(out, u)
+			}
+		}
+	}
+	return out
 }
 
 // LiveSourceInfo is returned by DiscoverChannelSources for the Web UI.
@@ -41,6 +140,7 @@ type LiveSourceInfo struct {
 type cachedLiveResult struct {
 	res       *providers.StreamResult
 	expiresAt time.Time
+	epoch     int64
 }
 
 // Manager coordinates Live TV catalog loading and multi-source stream resolution.
@@ -376,9 +476,13 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 			resolveMaybeYouTube(ns.Name, fmt.Sprintf("%s [%s]", ch.Name, ns.Name), ns.URL)
 		}
 
-		verifiedKey := StripQualitySuffix(CleanKey(strings.TrimPrefix(ch.ID, "tv:")))
-		if vURL, ok := verifiedLiveBackups[verifiedKey]; ok {
-			addSource(makeLiveEntry("Resmi Yedek", ch.Name+" [Resmi Akış]", vURL, nil))
+		vURLs := lookupVerifiedBackups(ch.ID, ch.Name)
+		for idx, vURL := range vURLs {
+			label := ch.Name + " [Resmi Yedek]"
+			if len(vURLs) > 1 {
+				label = fmt.Sprintf("%s [Resmi Yedek %d]", ch.Name, idx+1)
+			}
+			addSource(makeLiveEntry("Resmi Yedek", label, vURL, nil))
 		}
 
 		if koolFallbackURL != "" {
@@ -458,8 +562,9 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 	pref := strings.ToLower(strings.TrimSpace(preferredSource))
 	cacheKey := strings.ToLower(strings.TrimSpace(targetID)) + "|" + pref
 
+	curEpoch := liveCacheEpoch.Load()
 	m.mu.RLock()
-	if entry, ok := m.cache[cacheKey]; ok && time.Now().Before(entry.expiresAt) && entry.res != nil {
+	if entry, ok := m.cache[cacheKey]; ok && entry.epoch == curEpoch && time.Now().Before(entry.expiresAt) && entry.res != nil {
 		res := entry.res
 		m.mu.RUnlock()
 		return res, nil
@@ -528,6 +633,7 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 	m.cache[cacheKey] = cachedLiveResult{
 		res:       res,
 		expiresAt: time.Now().Add(liveStreamCacheTTL),
+		epoch:     curEpoch,
 	}
 	m.mu.Unlock()
 

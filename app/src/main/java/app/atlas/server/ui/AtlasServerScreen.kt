@@ -16,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -115,6 +117,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.atlas.server.AtlasServerApp
 import app.atlas.server.BuildConfig
 import app.atlas.server.R
+import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
@@ -129,6 +132,7 @@ import app.atlas.server.data.parsePort
 import app.atlas.server.service.AtlasServerService
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
+import app.atlas.server.ui.components.CompactTabButton
 import app.atlas.server.ui.components.SelectableChip
 import app.atlas.server.ui.components.ServerCard
 import app.atlas.server.ui.components.SettingToggleRow
@@ -137,11 +141,16 @@ import app.atlas.server.ui.components.StatusBadge
 import app.atlas.server.ui.theme.AtlasShapes
 import app.atlas.server.ui.theme.AtlasThemeTokens
 import app.atlas.server.ui.theme.isTvDevice
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class ServerTab {
     STATUS,
+    STREAMS,
     SETTINGS,
     LOGS
 }
@@ -185,6 +194,8 @@ fun AtlasServerScreen() {
     var selectedIp by remember { mutableStateOf<String?>(null) }
     var logsText by remember { mutableStateOf("") }
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var catalogStats by remember { mutableStateOf<CatalogStats?>(null) }
+    var reloadingStreams by remember { mutableStateOf(false) }
 
     fun showMessage(message: String) {
         scope.launch {
@@ -284,6 +295,64 @@ fun AtlasServerScreen() {
         }
     }
 
+    // Load latest extra-stream catalog stats when opening the Streams tab.
+    LaunchedEffect(activeTab, status.phase) {
+        if (activeTab != ServerTab.STREAMS) return@LaunchedEffect
+        val latest = withContext(Dispatchers.IO) {
+            AtlasServerService.getExtraSourcesStats()
+        }
+        if (latest != null && latest.totalChannels > 0) {
+            catalogStats = latest
+        } else if (!reloadingStreams) {
+            reloadingStreams = true
+            try {
+                val current = app.settings.settingsFlow.first()
+                val loaded = withContext(Dispatchers.IO) {
+                    AtlasServerService.syncExtraSources(context, current.toExtraSourcesConfig())
+                    AtlasServerService.reloadLiveCatalog(context)
+                }
+                if (loaded != null) {
+                    catalogStats = loaded
+                }
+            } finally {
+                reloadingStreams = false
+            }
+        }
+    }
+
+    fun syncAndReloadStreams(showRefreshedToast: Boolean = false, customToast: String? = null) {
+        scope.launch {
+            reloadingStreams = true
+            try {
+                val latestSettings = app.settings.settingsFlow.first()
+                val updated = withContext(Dispatchers.IO) {
+                    AtlasServerService.syncExtraSources(context, latestSettings.toExtraSourcesConfig())
+                    AtlasServerService.reloadLiveCatalog(context)
+                }
+                if (updated != null) {
+                    catalogStats = updated
+                    if (showRefreshedToast) {
+                        showMessage(
+                            context.getString(
+                                R.string.streams_refreshed,
+                                updated.extraBackups,
+                                updated.extraChannels
+                            )
+                        )
+                    }
+                }
+                if (customToast != null) {
+                    showMessage(customToast)
+                }
+                if (status.isRunning) {
+                    refreshHealthNow()
+                }
+            } finally {
+                reloadingStreams = false
+            }
+        }
+    }
+
     Scaffold(
         containerColor = colors.background,
         snackbarHost = {
@@ -353,7 +422,57 @@ fun AtlasServerScreen() {
                                 showMessage(context.getString(R.string.browser_unavailable, url))
                             }
                         },
-                        onGoToAuthSettings = { activeTab = ServerTab.SETTINGS }
+                        onGoToAuthSettings = { activeTab = ServerTab.SETTINGS },
+                        onGoToStreams = { activeTab = ServerTab.STREAMS }
+                    )
+
+                    ServerTab.STREAMS -> StreamsTabContent(
+                        settings = settings,
+                        catalogStats = catalogStats,
+                        reloading = reloadingStreams,
+                        onRefreshCatalog = { syncAndReloadStreams(showRefreshedToast = true) },
+                        onToggleIncludeNew = { enabled ->
+                            scope.launch {
+                                app.settings.updateIncludeNewExtraChannels(enabled)
+                                syncAndReloadStreams()
+                            }
+                        },
+                        onToggleBuiltin = { id, enabled ->
+                            scope.launch {
+                                app.settings.toggleBuiltinPlaylist(id, enabled)
+                                syncAndReloadStreams()
+                            }
+                        },
+                        onAddCustomSource = { src ->
+                            scope.launch {
+                                app.settings.addCustomSource(src)
+                                syncAndReloadStreams(
+                                    customToast = context.getString(R.string.streams_added, src.name)
+                                )
+                            }
+                        },
+                        onToggleCustomSource = { id, enabled ->
+                            scope.launch {
+                                app.settings.toggleCustomSource(id, enabled)
+                                syncAndReloadStreams()
+                            }
+                        },
+                        onRemoveCustomSource = { src ->
+                            scope.launch {
+                                app.settings.removeCustomSource(src.id)
+                                if (src.kind == "file" && src.fileName.isNotBlank()) {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            File(File(context.filesDir, "m3u"), File(src.fileName).name).delete()
+                                        }
+                                    }
+                                }
+                                syncAndReloadStreams(
+                                    customToast = context.getString(R.string.streams_removed, src.name)
+                                )
+                            }
+                        },
+                        onNotify = ::showMessage
                     )
 
                     ServerTab.SETTINGS -> SettingsTabContent(
@@ -532,26 +651,33 @@ private fun TabBar(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(5.dp)
         ) {
-            SelectableChip(
+            CompactTabButton(
                 label = stringResource(R.string.tab_status),
                 icon = Icons.Rounded.Dns,
                 selected = activeTab == ServerTab.STATUS,
                 onClick = { onSelectTab(ServerTab.STATUS) },
                 modifier = Modifier.weight(1f)
             )
-            SelectableChip(
+            CompactTabButton(
+                label = stringResource(R.string.tab_streams),
+                icon = Icons.Rounded.LiveTv,
+                selected = activeTab == ServerTab.STREAMS,
+                onClick = { onSelectTab(ServerTab.STREAMS) },
+                modifier = Modifier.weight(1f)
+            )
+            CompactTabButton(
                 label = stringResource(R.string.tab_settings),
                 icon = Icons.Rounded.Tune,
                 selected = activeTab == ServerTab.SETTINGS,
                 onClick = { onSelectTab(ServerTab.SETTINGS) },
                 modifier = Modifier.weight(1f)
             )
-            SelectableChip(
+            CompactTabButton(
                 label = stringResource(R.string.tab_logs),
                 icon = Icons.Rounded.Terminal,
                 selected = activeTab == ServerTab.LOGS,
@@ -581,7 +707,8 @@ private fun StatusTabContent(
     onCopy: (String, String) -> Unit,
     onShare: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
-    onGoToAuthSettings: () -> Unit
+    onGoToAuthSettings: () -> Unit,
+    onGoToStreams: () -> Unit
 ) {
     val colors = AtlasThemeTokens.colors
     val pulseTransition = rememberInfiniteTransition(label = "onlinePulse")
@@ -858,6 +985,49 @@ private fun StatusTabContent(
                     color = colors.textSecondary,
                     fontSize = 12.sp
                 )
+            } else if (health.extraBackupsCount > 0 || health.extraChannelsCount > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = AtlasShapes.Control,
+                    color = colors.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AtlasShapes.Control)
+                        .clickable(onClick = onGoToStreams)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LiveTv,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.stats_extra_summary,
+                                health.extraBackupsCount,
+                                health.extraChannelsCount
+                            ),
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = stringResource(R.string.stats_manage_streams),
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
 
