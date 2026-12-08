@@ -40,7 +40,7 @@ class AtlasTileService : TileService() {
             updateTileState()
         }
         if (isLocked) {
-            unlockAndRun(toggle)
+            unlockAndRun { toggle() }
         } else {
             toggle()
         }

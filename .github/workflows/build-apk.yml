@@ -114,14 +114,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest --no-daemon 2>&1 | tee /tmp/gradle-test.log; then
+          if ! gradle testDebugUnitTest --no-daemon --console=plain 2>&1 | tee /tmp/gradle-test.log; then
             python3 -c '
-          lines = open("/tmp/gradle-test.log", encoding="utf-8", errors="replace").read().splitlines()
-          keep = [l for l in lines if l.startswith("e: ") or "FAILED" in l or "AssertionError" in l or "Exception" in l or l.startswith("> Task ") and "FAILED" in l]
-          if not keep:
-              keep = lines[-30:]
-          for i in range(0, min(len(keep), 90), 15):
-              chunk = "\n".join(keep[i:i+15]).replace("%", "%25").replace("\n", "%0A")
+          lines = [l for l in open("/tmp/gradle-test.log", encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
+          errs = [l for l in lines if l.startswith("e: ") or "FAILED" in l or "AssertionError" in l]
+          tail = lines[-40:]
+          combined = errs[:30] + [l for l in tail if l not in errs[:30]]
+          for i in range(0, min(len(combined), 75), 15):
+              chunk = "\n".join(combined[i:i+15]).replace("%", "%25").replace("\n", "%0A")
               print("::error::" + chunk)
           '
             exit 1
@@ -135,14 +135,14 @@ jobs:
           ATLAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          if ! gradle assembleDebug assembleRelease --no-daemon 2>&1 | tee /tmp/gradle-build.log; then
+          if ! gradle assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle-build.log; then
             python3 -c '
-          lines = open("/tmp/gradle-build.log", encoding="utf-8", errors="replace").read().splitlines()
-          keep = [l for l in lines if l.startswith("e: ") or "FAILED" in l or "error:" in l.lower()]
-          if not keep:
-              keep = lines[-30:]
-          for i in range(0, min(len(keep), 90), 15):
-              chunk = "\n".join(keep[i:i+15]).replace("%", "%25").replace("\n", "%0A")
+          lines = [l for l in open("/tmp/gradle-build.log", encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
+          errs = [l for l in lines if l.startswith("e: ") or "FAILED" in l or "error:" in l.lower()]
+          tail = lines[-40:]
+          combined = errs[:30] + [l for l in tail if l not in errs[:30]]
+          for i in range(0, min(len(combined), 75), 15):
+              chunk = "\n".join(combined[i:i+15]).replace("%", "%25").replace("\n", "%0A")
               print("::error::" + chunk)
           '
             exit 1
