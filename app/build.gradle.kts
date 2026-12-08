@@ -8,7 +8,7 @@ plugins {
 val atlasVersionCode: Int = (
     (project.findProperty("ATLAS_VERSION_CODE") as String?)
         ?: System.getenv("ATLAS_VERSION_CODE")
-    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 2
+    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 10100
 
 val atlasVersionName: String = (
     (project.findProperty("ATLAS_VERSION_NAME") as String?)
@@ -48,9 +48,14 @@ android {
         targetSdk = 35
         versionCode = atlasVersionCode
         versionName = atlasVersionName
+    }
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -108,6 +113,23 @@ android {
     }
 }
 
+val abiVersionOffsets = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2
+)
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }
+            val offset = abiFilter?.identifier?.let { abiVersionOffsets[it] } ?: 0
+            output.versionCode.set(atlasVersionCode * 10 + offset)
+        }
+    }
+}
+
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
@@ -131,6 +153,9 @@ dependencies {
 
     // Persistent server settings
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    // Pure-Java QR code matrix encoder for endpoint sharing (TV box -> phone)
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
 }

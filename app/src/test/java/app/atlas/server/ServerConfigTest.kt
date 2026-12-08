@@ -1,16 +1,39 @@
 package app.atlas.server
 
+import app.atlas.server.data.AndroidBackupSettings
 import app.atlas.server.data.AtlasJson
 import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
+import app.atlas.server.data.GuardDecision
+import app.atlas.server.data.GuardPauseReason
+import app.atlas.server.data.LogFilterCategory
+import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.ThermalLevel
+import app.atlas.server.data.TlsCertInfo
+import app.atlas.server.data.attachAndroidSettingsToBackup
 import app.atlas.server.data.deriveSourceNameFromUrl
+import app.atlas.server.data.evaluateDeviceGuard
+import app.atlas.server.data.extractAndroidSettingsFromBackup
+import app.atlas.server.data.filterServerLogLines
+import app.atlas.server.data.formatFileSize
+import app.atlas.server.data.isSupportedMediaFilename
+import app.atlas.server.data.isValidAdminToken
+import app.atlas.server.data.normalizeAutoRefreshHours
+import app.atlas.server.data.sanitizeLocalMediaFilename
+import app.atlas.server.data.sanitizeMdnsServiceName
+import app.atlas.server.data.toggleAllowlistPreset
+import app.atlas.server.data.validateIpAllowlist
+import app.atlas.server.ui.components.generateQrMatrix
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
 import app.atlas.server.data.isValidHttpUrl
@@ -195,5 +218,280 @@ class ServerConfigTest {
 
         val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "freetv_bg" }
         assertTrue(bg != null && !bg.defaultEnabled)
+    }
+
+    @Test
+    fun qrMatrixGeneratesForEndpointUrlsAndRejectsBlank() {
+        val m = generateQrMatrix("http://192.168.1.42:8085/live.m3u")
+        assertTrue(m != null && m.size >= 21 && m.modules.size == m.size * m.size)
+        // Top-left finder pattern corner is always filled in a standard QR code
+        assertTrue(m!!.get(0, 0))
+        assertNull(generateQrMatrix("   "))
+    }
+
+    @Test
+    fun tier2ScheduleEpgPrefsAndBackupRoundTrip() {
+        assertEquals(0, normalizeAutoRefreshHours(-1))
+        assertEquals(0, normalizeAutoRefreshHours(0))
+        assertEquals(6, normalizeAutoRefreshHours(4))
+        assertEquals(12, normalizeAutoRefreshHours(12))
+        assertEquals(24, normalizeAutoRefreshHours(48))
+
+        val epg = AtlasJson.decodeFromString(
+            EPGStatus.serializer(),
+            """{"channels_matched":48,"total_programmes":1200,"active_regions":["tr","bg"],"custom_urls":["https://example.com/e.xml.gz"],"last_updated":1765000000,"refreshing":false}"""
+        )
+        assertEquals(48, epg.channelsMatched)
+        assertEquals(listOf("tr", "bg"), epg.activeRegions)
+
+        val sched = AtlasJson.decodeFromString(
+            SchedulerStatus.serializer(),
+            """{"enabled":true,"interval_hours":12,"auto_health_check":true,"running":false,"next_run_at":1765043200}"""
+        )
+        assertTrue(sched.enabled && sched.autoHealthCheck)
+        assertEquals(12, sched.intervalHours)
+
+        val prefs = AtlasJson.decodeFromString(
+            ChannelPrefsSummary.serializer(),
+            """{"total_overrides":5,"hidden_count":2,"favorite_count":3,"renamed_count":1,"regrouped_count":1}"""
+        )
+        assertEquals(5, prefs.totalOverrides)
+        assertEquals(3, prefs.favoriteCount)
+
+        val settings = ServerSettings(
+            port = 9090,
+            authEnabled = true,
+            lanUsername = "admin",
+            lanPassword = "secret-password",
+            themeMode = "light",
+            colorPalette = "ocean"
+        )
+        val goStub = """{"version":1,"app":"atlas-server","exported_at":1765000000,"extra_sources":{}}"""
+
+        // Credentials stripped when includeCredentials = false
+        val strippedBundle = attachAndroidSettingsToBackup(goStub, settings.toBackupSettings(includeCredentials = false))
+        val extractedStripped = extractAndroidSettingsFromBackup(strippedBundle)
+        assertTrue(extractedStripped != null && !extractedStripped.credentialsIncluded)
+        assertEquals(9090, extractedStripped!!.port)
+        assertEquals("", extractedStripped.lanPassword)
+        assertFalse(extractedStripped.authEnabled)
+
+        // Credentials retained when includeCredentials = true
+        val fullBundle = attachAndroidSettingsToBackup(goStub, settings.toBackupSettings(includeCredentials = true))
+        val extractedFull: AndroidBackupSettings? = extractAndroidSettingsFromBackup(fullBundle)
+        assertTrue(extractedFull != null && extractedFull.credentialsIncluded)
+        assertEquals("admin", extractedFull!!.lanUsername)
+        assertEquals("secret-password", extractedFull.lanPassword)
+        assertTrue(extractedFull.authEnabled)
+    }
+
+    @Test
+    fun tier3IpAllowlistValidationPresetsAndLogFiltering() {
+        assertNull(validateIpAllowlist(""))
+        assertNull(validateIpAllowlist("  , \n "))
+        assertNull(validateIpAllowlist("192.168.1.0/24, 100.64.0.5\nfd00::/8"))
+        assertEquals("999.1.2.3", validateIpAllowlist("192.168.1.1, 999.1.2.3"))
+        assertEquals("192.168.1.0/33", validateIpAllowlist("192.168.1.0/33"))
+        assertEquals("example.com", validateIpAllowlist("example.com"))
+        assertEquals("fd00::/129", validateIpAllowlist("fd00::/129"))
+
+        val added = toggleAllowlistPreset("192.168.1.0/24", "100.64.0.0/10")
+        assertEquals("192.168.1.0/24, 100.64.0.0/10", added)
+        val removed = toggleAllowlistPreset(added, "100.64.0.0/10")
+        assertEquals("192.168.1.0/24", removed)
+
+        val sampleLogs = listOf(
+            "[SERVICE] Server starting on 0.0.0.0:8085",
+            "[AUTH] Blocked LAN request from 10.9.9.9",
+            "[LIVE] Merged 42 extra channels",
+            "[ERR] Failed to probe stream timeout",
+            "[SCHED] Next refresh in 12h"
+        ).joinToString("\n")
+
+        assertEquals(5, filterServerLogLines(sampleLogs, "", LogFilterCategory.ALL).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.ERROR).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.LIVE).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.AUTH).size)
+        assertEquals(2, filterServerLogLines(sampleLogs, "", LogFilterCategory.SCHED).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "10.9.9.9", LogFilterCategory.AUTH).size)
+        assertEquals(0, filterServerLogLines(sampleLogs, "missing", LogFilterCategory.ALL).size)
+
+        // Backup round-trip includes Tier 3 LAN IP allowlist & auth rate limit flag
+        val settings = ServerSettings(
+            lanIpAllowlist = "192.168.0.0/16, 100.64.0.0/10",
+            authRateLimitEnabled = false
+        )
+        val stub = """{"version":1,"app":"atlas-server","exported_at":1765000000,"extra_sources":{}}"""
+        val extracted = extractAndroidSettingsFromBackup(
+            attachAndroidSettingsToBackup(stub, settings.toBackupSettings(includeCredentials = false))
+        )
+        assertEquals("192.168.0.0/16, 100.64.0.0/10", extracted?.lanIpAllowlist)
+        assertFalse(extracted?.authRateLimitEnabled ?: true)
+    }
+
+    @Test
+    fun tier4DeviceGuardAdminTokenMdnsMediaAndTlsHelpers() {
+        // Battery-less TV boxes never trip low-battery guard
+        assertEquals(
+            GuardDecision.NONE,
+            evaluateDeviceGuard(
+                isRunning = true,
+                currentPauseReason = null,
+                hasBattery = false,
+                batteryPercent = 0,
+                isCharging = false,
+                batteryTempC = 32f,
+                thermalLevel = ThermalLevel.NORMAL,
+                thermalGuardEnabled = true,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = true,
+                minBatteryPercent = 20
+            )
+        )
+
+        // Low battery pauses when unplugged and resumes only at charging or +5% hysteresis
+        assertEquals(
+            GuardDecision.PAUSE_LOW_BATTERY,
+            evaluateDeviceGuard(
+                isRunning = true,
+                currentPauseReason = null,
+                hasBattery = true,
+                batteryPercent = 14,
+                isCharging = false,
+                batteryTempC = 30f,
+                thermalLevel = ThermalLevel.NORMAL,
+                thermalGuardEnabled = false,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = true,
+                minBatteryPercent = 15
+            )
+        )
+        assertEquals(
+            GuardDecision.NONE,
+            evaluateDeviceGuard(
+                isRunning = false,
+                currentPauseReason = GuardPauseReason.LOW_BATTERY,
+                hasBattery = true,
+                batteryPercent = 18,
+                isCharging = false,
+                batteryTempC = 30f,
+                thermalLevel = ThermalLevel.NORMAL,
+                thermalGuardEnabled = false,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = true,
+                minBatteryPercent = 15
+            )
+        )
+        assertEquals(
+            GuardDecision.RESUME,
+            evaluateDeviceGuard(
+                isRunning = false,
+                currentPauseReason = GuardPauseReason.LOW_BATTERY,
+                hasBattery = true,
+                batteryPercent = 14,
+                isCharging = true,
+                batteryTempC = 30f,
+                thermalLevel = ThermalLevel.NORMAL,
+                thermalGuardEnabled = false,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = true,
+                minBatteryPercent = 15
+            )
+        )
+
+        // Overheat pauses at maxTemp and requires -4C drop to resume
+        assertEquals(
+            GuardDecision.PAUSE_OVERHEAT,
+            evaluateDeviceGuard(
+                isRunning = true,
+                currentPauseReason = null,
+                hasBattery = true,
+                batteryPercent = 80,
+                isCharging = true,
+                batteryTempC = 45.2f,
+                thermalLevel = ThermalLevel.MODERATE,
+                thermalGuardEnabled = true,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = false,
+                minBatteryPercent = 15
+            )
+        )
+        assertEquals(
+            GuardDecision.NONE,
+            evaluateDeviceGuard(
+                isRunning = false,
+                currentPauseReason = GuardPauseReason.OVERHEAT,
+                hasBattery = true,
+                batteryPercent = 80,
+                isCharging = true,
+                batteryTempC = 43.0f,
+                thermalLevel = ThermalLevel.LIGHT,
+                thermalGuardEnabled = true,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = false,
+                minBatteryPercent = 15
+            )
+        )
+        assertEquals(
+            GuardDecision.RESUME,
+            evaluateDeviceGuard(
+                isRunning = false,
+                currentPauseReason = GuardPauseReason.OVERHEAT,
+                hasBattery = true,
+                batteryPercent = 80,
+                isCharging = true,
+                batteryTempC = 40.5f,
+                thermalLevel = ThermalLevel.LIGHT,
+                thermalGuardEnabled = true,
+                maxBatteryTempC = 45,
+                lowBatteryGuardEnabled = false,
+                minBatteryPercent = 15
+            )
+        )
+
+        // Admin token validation & backup credential privacy
+        assertFalse(isValidAdminToken("short"))
+        assertFalse(isValidAdminToken("has space inside token"))
+        assertTrue(isValidAdminToken("AtlasAdminToken_2026"))
+
+        val s = ServerSettings(
+            bindLan = true,
+            adminTokenEnabled = true,
+            adminToken = "AtlasAdminToken_2026",
+            mdnsEnabled = true,
+            mdnsServiceName = "Living Room.Box",
+            tlsEnabled = true,
+            thermalGuardEnabled = true,
+            maxBatteryTempC = 42,
+            lowBatteryGuardEnabled = true,
+            minBatteryPercent = 20,
+            extraMediaDir = "/sdcard/Music"
+        )
+        assertTrue(s.effectiveAdminTokenActive)
+        val noCreds = s.toBackupSettings(includeCredentials = false)
+        assertFalse(noCreds.adminTokenEnabled)
+        assertEquals("", noCreds.adminToken)
+        assertTrue(noCreds.tlsEnabled)
+        assertEquals("Living Room Box", noCreds.mdnsServiceName)
+
+        val withCreds = s.toBackupSettings(includeCredentials = true)
+        assertTrue(withCreds.adminTokenEnabled)
+        assertEquals("AtlasAdminToken_2026", withCreds.adminToken)
+
+        // mDNS sanitization, media filenames, file size & HTTPS URL helper
+        assertEquals("Atlas Server", sanitizeMdnsServiceName("   ...  "))
+        assertTrue(isSupportedMediaFilename("album/track.FLAC"))
+        assertFalse(isSupportedMediaFilename("script.sh"))
+        assertEquals("song_1.mp3", sanitizeLocalMediaFilename("C:\\Music\\song:1.mp3"))
+        assertEquals("1.5 MB", formatFileSize(1536L * 1024L))
+        val addr = NetworkAddress("192.168.1.50", 8085, NetworkKind.WIFI)
+        assertEquals("http://192.168.1.50:8085", addr.urlFor(false))
+        assertEquals("https://192.168.1.50:8085", addr.urlFor(true))
+
+        val cert = AtlasJson.decodeFromString(
+            TlsCertInfo.serializer(),
+            """{"exists":true,"custom":false,"fingerprint_sha256":"AA:BB","sans":["127.0.0.1","localhost"],"expired":false}"""
+        )
+        assertTrue(cert.exists && !cert.custom && cert.sans.size == 2)
     }
 }

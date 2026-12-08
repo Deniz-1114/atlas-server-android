@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"anthology-dav/auth"
 	"anthology-dav/config"
 	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -91,7 +94,7 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Atlas-Token, X-File-Name")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -144,6 +147,42 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveHealth(w, r)
 	case path == "/live/health/check" && r.Method == http.MethodPost:
 		h.handleLiveHealthCheck(w, r)
+	case path == "/live/prefs" && r.Method == http.MethodGet:
+		h.handleLivePrefsList(w, r)
+	case path == "/live/prefs/bulk" && r.Method == http.MethodPost:
+		h.handleLivePrefsBulk(w, r)
+	case strings.HasPrefix(path, "/live/prefs/") && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleLivePrefUpdate(w, r, strings.TrimPrefix(path, "/live/prefs/"))
+	case strings.HasPrefix(path, "/live/prefs/") && r.Method == http.MethodDelete:
+		h.handleLivePrefDelete(w, r, strings.TrimPrefix(path, "/live/prefs/"))
+	case path == "/live/epg/status" && r.Method == http.MethodGet:
+		h.handleLiveEPGStatus(w, r)
+	case path == "/live/epg/refresh" && r.Method == http.MethodPost:
+		h.handleLiveEPGRefresh(w, r)
+	case path == "/live/scheduler" && r.Method == http.MethodGet:
+		h.handleLiveSchedulerStatus(w, r)
+	case path == "/backup" && r.Method == http.MethodGet:
+		h.handleBackupExport(w, r)
+	case path == "/backup/restore" && r.Method == http.MethodPost:
+		h.handleBackupRestore(w, r)
+	case path == "/ui-prefs" && r.Method == http.MethodGet:
+		h.handleUIPrefsGet(w, r)
+	case path == "/ui-prefs" && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleUIPrefsUpdate(w, r)
+	case path == "/media" && r.Method == http.MethodGet:
+		h.handleMediaList(w, r)
+	case path == "/media/upload" && r.Method == http.MethodPost:
+		h.handleMediaUpload(w, r)
+	case strings.HasPrefix(path, "/media/") && r.Method == http.MethodDelete:
+		h.handleMediaDelete(w, r, strings.TrimPrefix(path, "/media/"))
+	case path == "/radio" && r.Method == http.MethodGet:
+		h.handleRadioList(w, r)
+	case path == "/radio" && r.Method == http.MethodPost:
+		h.handleRadioAdd(w, r)
+	case strings.HasPrefix(path, "/radio/") && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleRadioUpdate(w, r, strings.TrimPrefix(path, "/radio/"))
+	case strings.HasPrefix(path, "/radio/") && r.Method == http.MethodDelete:
+		h.handleRadioDelete(w, r, strings.TrimPrefix(path, "/radio/"))
 	case path == "/tmdb/home" && r.Method == http.MethodGet:
 		h.handleTMDBHome(w, r)
 	case path == "/tmdb/details" && r.Method == http.MethodGet:
@@ -567,21 +606,30 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 			libCount = 0
 		}
 	}
-	lan := config.DetectLANAddresses(h.cfg.Port)
+	lan := config.DetectLANAddressesWithScheme(h.cfg.Port, h.cfg.TLSEnabled)
 	liveCount := len(live.GetChannels(r.Context()))
+	localMediaCount := len(media.ListItems(""))
+	radioCount := media.CountEnabledRadioStations()
 	resp := map[string]any{
-		"status":              "ok",
-		"version":             "2.1-glass",
-		"apple_silicon":       true,
-		"providers_count":     providers.Count(),
-		"library_count":       libCount,
-		"live_channels_count": liveCount,
-		"webdav_root":         lan.PrimaryURL + "/dav/",
-		"live_webdav_root":    lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
-		"playlist_url":        lan.PrimaryURL + "/playlist.m3u",
-		"live_playlist_url":   lan.PrimaryURL + "/live.m3u",
-		"lan":                 lan,
-		"multi_user":          h.cfg.MultiUser,
+		"status":               "ok",
+		"version":              config.AppVersion,
+		"tls_enabled":          h.cfg.TLSEnabled,
+		"admin_token_required": h.cfg.AdminTokenActive,
+		"apple_silicon":        true,
+		"providers_count":      providers.Count(),
+		"library_count":        libCount,
+		"live_channels_count":  liveCount,
+		"local_media_count":    localMediaCount,
+		"radio_stations_count": radioCount,
+		"webdav_root":          lan.PrimaryURL + "/dav/",
+		"live_webdav_root":     lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
+		"playlist_url":         lan.PrimaryURL + "/playlist.m3u",
+		"live_playlist_url":    lan.PrimaryURL + "/live.m3u",
+		"media_playlist_url":   lan.PrimaryURL + "/media.m3u",
+		"radio_playlist_url":   lan.PrimaryURL + "/radio.m3u",
+		"lan":                  lan,
+		"multi_user":           h.cfg.MultiUser,
+		"ui_prefs":             GetDefaultUIPrefs(),
 	}
 	if curUser != nil {
 		resp["user"] = map[string]any{
@@ -593,24 +641,38 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) clientBaseURL(r *http.Request) string {
+	useTLS := (r != nil && r.TLS != nil) ||
+		(h.cfg != nil && h.cfg.TLSEnabled) ||
+		(r != nil && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
 	baseURL := h.cfg.BaseURL
-	reqHost := strings.TrimSpace(r.Host)
+	reqHost := ""
+	if r != nil {
+		reqHost = strings.TrimSpace(r.Host)
+	}
 	if reqHost != "" {
 		lowHost := strings.ToLower(reqHost)
 		if strings.HasPrefix(lowHost, "127.0.0.1") || strings.HasPrefix(lowHost, "localhost") || strings.HasPrefix(lowHost, "[::1]") {
-			lan := config.DetectLANAddresses(h.cfg.Port)
+			lan := config.DetectLANAddressesWithScheme(h.cfg.Port, useTLS)
 			if lan.PrimaryIP != "" && lan.PrimaryIP != "127.0.0.1" && (h.cfg.Host == "" || h.cfg.Host == "0.0.0.0" || h.cfg.Host == "::") {
 				return lan.PrimaryURL
 			}
-			return "http://" + reqHost
+			return scheme + "://" + reqHost
 		}
-		return "http://" + reqHost
+		return scheme + "://" + reqHost
 	}
 	return baseURL
 }
 
 func (h *Handler) handleLiveChannels(w http.ResponseWriter, r *http.Request) {
-	channels := live.GetChannels(r.Context())
+	includeHidden := r.URL.Query().Get("include_hidden") == "1" || strings.EqualFold(r.URL.Query().Get("include_hidden"), "true")
+	rawChannels := live.GetChannels(r.Context())
+	channels := live.ApplyChannelPrefs(rawChannels, includeHidden)
+	prefsSummary := live.GetChannelPrefsSummary()
+
 	groupOrder := make([]string, 0, 12)
 	groupCounts := make(map[string]int)
 	for _, ch := range channels {
@@ -628,10 +690,14 @@ func (h *Handler) handleLiveChannels(w http.ResponseWriter, r *http.Request) {
 		groups = append(groups, groupInfo{Name: g, Count: groupCounts[g]})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":   "ok",
-		"total":    len(channels),
-		"groups":   groups,
-		"channels": channels,
+		"status":         "ok",
+		"total":          len(channels),
+		"total_raw":      len(rawChannels),
+		"hidden_count":   prefsSummary.HiddenCount,
+		"favorite_count": prefsSummary.FavoriteCount,
+		"renamed_count":  prefsSummary.RenamedCount,
+		"groups":         groups,
+		"channels":       channels,
 	})
 }
 
@@ -652,10 +718,14 @@ func (h *Handler) handleLiveSources(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleLiveExtraSources(w http.ResponseWriter, r *http.Request) {
 	_ = live.GetChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"config":  live.GetExtraSourcesConfig(),
-		"stats":   live.GetCatalogStats(),
-		"presets": live.BuiltinExtraSources(),
+		"status":      "ok",
+		"config":      live.GetExtraSourcesConfig(),
+		"stats":       live.GetCatalogStats(),
+		"presets":     live.BuiltinExtraSources(),
+		"epg_regions": live.BuiltinEPGRegions(),
+		"epg_status":  live.GetEPGStatus(),
+		"scheduler":   live.GetSchedulerStatus(),
+		"prefs":       live.GetChannelPrefsSummary(),
 	})
 }
 
@@ -685,6 +755,13 @@ func (h *Handler) handleLiveExtraSourcesUpdate(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	for _, eu := range cfg.CustomEPGURLs {
+		if !live.IsValidExtraHTTPURL(eu) {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz http:// veya https:// EPG adresi"})
+			return
+		}
+	}
 	if err := live.SetExtraSourcesConfig(cfg); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -692,10 +769,14 @@ func (h *Handler) handleLiveExtraSourcesUpdate(w http.ResponseWriter, r *http.Re
 	}
 	_, stats := live.ReloadChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"config":  live.GetExtraSourcesConfig(),
-		"stats":   stats,
-		"presets": live.BuiltinExtraSources(),
+		"status":      "ok",
+		"config":      live.GetExtraSourcesConfig(),
+		"stats":       stats,
+		"presets":     live.BuiltinExtraSources(),
+		"epg_regions": live.BuiltinEPGRegions(),
+		"epg_status":  live.GetEPGStatus(),
+		"scheduler":   live.GetSchedulerStatus(),
+		"prefs":       live.GetChannelPrefsSummary(),
 	})
 }
 
@@ -781,6 +862,188 @@ func (h *Handler) handleLiveHealthCheck(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (h *Handler) handleLivePrefsList(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"summary": live.GetChannelPrefsSummary(),
+		"prefs":   live.GetChannelPrefs(),
+	})
+}
+
+func (h *Handler) handleLivePrefUpdate(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := url.PathUnescape(strings.TrimSpace(rawID))
+	if err != nil || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Eksik kanal kimliği"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
+	var pref live.ChannelPref
+	if err := json.NewDecoder(r.Body).Decode(&pref); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz kanal tercihi JSON verisi"})
+		return
+	}
+	saved, err := live.UpdateChannelPref(id, pref)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"id":      id,
+		"pref":    saved,
+		"summary": live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLivePrefDelete(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := url.PathUnescape(strings.TrimSpace(rawID))
+	if err != nil || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Eksik kanal kimliği"})
+		return
+	}
+	if err := live.DeleteChannelPref(id); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"summary": live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLivePrefsBulk(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
+	var payload struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz istek"})
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(payload.Action))
+	if act != "hide_geo" && act != "hide_dead" && act != "unhide_all" && act != "reset_all" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Desteklenmeyen toplu işlem"})
+		return
+	}
+	channels := live.GetChannels(r.Context())
+	affected, err := live.ApplyBulkChannelPrefAction(channels, act)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":   "ok",
+		"affected": affected,
+		"summary":  live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLiveEPGStatus(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"epg":     live.GetEPGStatus(),
+		"regions": live.BuiltinEPGRegions(),
+	})
+}
+
+func (h *Handler) handleLiveEPGRefresh(w http.ResponseWriter, r *http.Request) {
+	st := live.RefreshEPG(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"epg":    st,
+	})
+}
+
+func (h *Handler) handleLiveSchedulerStatus(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":    "ok",
+		"scheduler": live.GetSchedulerStatus(),
+	})
+}
+
+func (h *Handler) backupDataDir() string {
+	if h.cfg != nil && strings.TrimSpace(h.cfg.LibraryPath) != "" {
+		return filepath.Dir(h.cfg.LibraryPath)
+	}
+	return ""
+}
+
+func (h *Handler) handleUIPrefsGet(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"prefs":  GetDefaultUIPrefs(),
+	})
+}
+
+func (h *Handler) handleUIPrefsUpdate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	var body UIPrefs
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid ui prefs json"})
+		return
+	}
+	saved := SetDefaultUIPrefs(body.Theme, body.Palette, body.Lang)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"prefs":  saved,
+	})
+}
+
+func (h *Handler) handleBackupExport(w http.ResponseWriter, r *http.Request) {
+	bundle, err := live.ExportBackupBundle(h.backupDataDir())
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	if r.URL.Query().Get("download") == "1" {
+		fname := fmt.Sprintf("atlas-server-backup-%s.json", time.Now().UTC().Format("20060102"))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(bundle)
+}
+
+func (h *Handler) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 18*1024*1024)
+	var bundle live.ServerBackupBundle
+	if err := json.NewDecoder(r.Body).Decode(&bundle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz yedek JSON dosyası"})
+		return
+	}
+	summary, err := live.ImportBackupBundle(h.backupDataDir(), bundle)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	if summary.RadioStationsRestored {
+		media.SetDataDir(h.backupDataDir())
+		media.ReloadRadioState()
+	}
+	_, stats := live.ReloadChannels(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":    "ok",
+		"restored":  summary,
+		"config":    live.GetExtraSourcesConfig(),
+		"stats":     stats,
+		"presets":   live.BuiltinExtraSources(),
+		"scheduler": live.GetSchedulerStatus(),
+		"prefs":     live.GetChannelPrefsSummary(),
+	})
+}
+
 // HandleLiveM3U dynamically generates an IPTV M3U8 playlist (/live.m3u & /live.m3u8)
 // backed by Anthology's Live TV catalog, Kool.ws pools, and Sports platform resolvers.
 func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
@@ -807,12 +1070,16 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 	filterQuery := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	preferredSource := strings.TrimSpace(q.Get("source"))
 
-	channels := live.GetChannels(r.Context())
+	channels := live.GetVisibleChannels(r.Context())
 	var sb strings.Builder
 	sb.WriteString("#EXTM3U\n")
 
 	for _, ch := range channels {
-		if filterGroup != "" && !strings.Contains(strings.ToLower(ch.Group+" "+ch.CleanGroup), filterGroup) {
+		groupLabel := ch.CleanGroup
+		if ch.Favorite && ch.CustomGroup == "" {
+			groupLabel = live.FavoriteGroupLabel
+		}
+		if filterGroup != "" && !strings.Contains(strings.ToLower(ch.Group+" "+ch.CleanGroup+" "+groupLabel), filterGroup) {
 			continue
 		}
 		if filterQuery != "" && !strings.Contains(strings.ToLower(ch.Name+" "+ch.ID), filterQuery) {
@@ -824,7 +1091,7 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 			streamURL += "&source=" + url.QueryEscape(preferredSource)
 		}
 		sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
-			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, ch.Logo, ch.CleanGroup, cleanTitle, streamURL))
+			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, ch.Logo, groupLabel, cleanTitle, streamURL))
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -2488,7 +2755,179 @@ const material3HTML = `<!DOCTYPE html>
     .atlas-health-dot.ok { background: var(--atlas-success); box-shadow: 0 0 6px var(--atlas-success); }
     .atlas-health-dot.geo { background: var(--atlas-gold); }
     .atlas-health-dot.dead { background: var(--md-sys-color-error); }
+
+    /* Tier 3: Light theme & accent palette sync with Android Theme.kt */
+    html[data-theme="light"] {
+      --md-sys-color-primary: #B84D32;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #FDE4DC;
+      --md-sys-color-on-primary-container: #5C2012;
+      --md-sys-color-secondary: #1D6B96;
+      --md-sys-color-on-secondary: #FFFFFF;
+      --md-sys-color-secondary-container: #E7EDF5;
+      --md-sys-color-on-secondary-container: #131E2E;
+      --md-sys-color-tertiary: #A15D00;
+      --md-sys-color-on-tertiary: #FFFFFF;
+      --md-sys-color-tertiary-container: #FDEBD2;
+      --md-sys-color-on-tertiary-container: #542F00;
+      --md-sys-color-error: #C22D25;
+      --md-sys-color-on-error: #FFFFFF;
+      --md-sys-color-error-container: #FDE2E1;
+      --md-sys-color-on-error-container: #63110D;
+      --md-sys-color-background: #F3F6FA;
+      --md-sys-color-on-background: #131E2E;
+      --md-sys-color-surface: #F3F6FA;
+      --md-sys-color-on-surface: #131E2E;
+      --md-sys-color-surface-dim: #E7EDF5;
+      --md-sys-color-surface-bright: #FFFFFF;
+      --md-sys-color-surface-container-lowest: #FFFFFF;
+      --md-sys-color-surface-container-low: #F8FAFC;
+      --md-sys-color-surface-container: #FFFFFF;
+      --md-sys-color-surface-container-high: #E7EDF5;
+      --md-sys-color-surface-container-highest: #DCE4EF;
+      --md-sys-color-surface-variant: #E7EDF5;
+      --md-sys-color-on-surface-variant: #526275;
+      --md-sys-color-outline: #98A6B8;
+      --md-sys-color-outline-variant: #CFD8E4;
+      --md-sys-color-inverse-surface: #131E2E;
+      --md-sys-color-inverse-on-surface: #F8FAFC;
+      --md-sys-color-inverse-primary: #F59879;
+      --atlas-success: #147A4B;
+      --atlas-success-soft: #0F5B38;
+      --atlas-gold: #A15D00;
+      --atlas-sky: #1D6B96;
+      --md-sys-elevation-1: 0 1px 3px rgba(19,30,46,0.08), 0 1px 2px rgba(19,30,46,0.05);
+      --md-sys-elevation-2: 0 2px 8px rgba(19,30,46,0.10), 0 1px 2px rgba(19,30,46,0.06);
+      --md-sys-elevation-3: 0 6px 18px rgba(19,30,46,0.12), 0 2px 6px rgba(19,30,46,0.06);
+      --md-sys-elevation-4: 0 10px 24px rgba(19,30,46,0.15), 0 2px 8px rgba(19,30,46,0.08);
+    }
+    html[data-accent="ocean"] {
+      --md-sys-color-primary: #73B7FF;
+      --md-sys-color-on-primary: #071A2F;
+      --md-sys-color-primary-container: #133457;
+      --md-sys-color-on-primary-container: #D3E8FF;
+      --md-sys-color-secondary-container: #172E4A;
+      --md-sys-color-on-secondary-container: #D3E8FF;
+    }
+    html[data-theme="light"][data-accent="ocean"] {
+      --md-sys-color-primary: #1769AA;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #D8ECFF;
+      --md-sys-color-on-primary-container: #0B3559;
+    }
+    html[data-accent="forest"] {
+      --md-sys-color-primary: #72D6A0;
+      --md-sys-color-on-primary: #072215;
+      --md-sys-color-primary-container: #123D28;
+      --md-sys-color-on-primary-container: #D0F6E1;
+      --md-sys-color-secondary-container: #153526;
+      --md-sys-color-on-secondary-container: #D0F6E1;
+    }
+    html[data-theme="light"][data-accent="forest"] {
+      --md-sys-color-primary: #18764A;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #D4F5E4;
+      --md-sys-color-on-primary-container: #0A3E25;
+    }
+    html[data-accent="violet"] {
+      --md-sys-color-primary: #C2A0FF;
+      --md-sys-color-on-primary: #1D0B38;
+      --md-sys-color-primary-container: #35205C;
+      --md-sys-color-on-primary-container: #EDE2FF;
+      --md-sys-color-secondary-container: #2D1E4D;
+      --md-sys-color-on-secondary-container: #EDE2FF;
+    }
+    html[data-theme="light"][data-accent="violet"] {
+      --md-sys-color-primary: #7043B5;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #ECE2FF;
+      --md-sys-color-on-primary-container: #391B66;
+    }
+    .atlas-appearance-wrap { position: relative; }
+    .atlas-appearance-popover {
+      display: none;
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 248px;
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--md-sys-color-surface-container);
+      border: 1px solid var(--md-sys-color-outline-variant);
+      box-shadow: var(--md-sys-elevation-4);
+      z-index: 1200;
+      color: var(--md-sys-color-on-surface);
+    }
+    .atlas-appearance-popover.open { display: block; }
+    .atlas-ap-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--md-sys-color-on-surface-variant);
+      margin: 8px 0 6px;
+    }
+    .atlas-ap-label:first-child { margin-top: 0; }
+    .atlas-ap-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .atlas-ap-chip {
+      flex: 1;
+      border: 1px solid var(--md-sys-color-outline-variant);
+      background: var(--md-sys-color-surface-container-high);
+      color: var(--md-sys-color-on-surface);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .atlas-ap-chip.active {
+      background: var(--md-sys-color-primary);
+      color: var(--md-sys-color-on-primary);
+      border-color: var(--md-sys-color-primary);
+    }
+    .atlas-swatch-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .atlas-swatch-btn.active {
+      border-color: var(--md-sys-color-on-surface);
+      transform: scale(1.1);
+    }
+    .atlas-ap-sync {
+      margin-top: 10px;
+      width: 100%;
+      background: transparent;
+      border: 1px dashed var(--md-sys-color-outline-variant);
+      color: var(--md-sys-color-on-surface-variant);
+      border-radius: 10px;
+      padding: 6px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .atlas-ap-sync:hover {
+      color: var(--md-sys-color-primary);
+      border-color: var(--md-sys-color-primary);
+    }
   </style>
+  <script>
+    (function() {
+      try {
+        var raw = localStorage.getItem('atlas_ui_prefs_v1');
+        if (raw) {
+          var p = JSON.parse(raw);
+          if (p.theme === 'light' || p.theme === 'dark') document.documentElement.setAttribute('data-theme', p.theme);
+          if (p.palette) document.documentElement.setAttribute('data-accent', p.palette);
+          if (p.lang === 'en' || p.lang === 'tr') document.documentElement.lang = p.lang;
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 </head>
 <body>
@@ -2551,6 +2990,44 @@ const material3HTML = `<!DOCTYPE html>
         </div>
 
         <div class="m3-top-actions">
+          <div class="atlas-appearance-wrap" id="atlasAppearanceWrap">
+            <button class="m3-pill-btn m3-ripple-container" id="atlasAppearanceBtn" onclick="toggleAppearanceMenu(event)" title="Tema ve Dil / Theme & Language">
+              <span id="atlasThemeBadgeIcon">🌙</span>
+              <span id="atlasLangBadge">TR</span>
+            </button>
+            <div class="atlas-appearance-popover" id="atlasAppearanceMenu" onclick="event.stopPropagation()">
+              <div class="atlas-ap-label" data-tr="Dil" data-en="Language">Dil</div>
+              <div class="atlas-ap-row">
+                <button class="atlas-ap-chip" id="apLangTr" onclick="setWebUIPref('lang','tr')">Türkçe</button>
+                <button class="atlas-ap-chip" id="apLangEn" onclick="setWebUIPref('lang','en')">English</button>
+              </div>
+              <div class="atlas-ap-label" data-tr="Tema" data-en="Theme">Tema</div>
+              <div class="atlas-ap-row">
+                <button class="atlas-ap-chip" id="apThemeDark" onclick="setWebUIPref('theme','dark')" data-tr="🌙 Koyu" data-en="🌙 Dark">🌙 Koyu</button>
+                <button class="atlas-ap-chip" id="apThemeLight" onclick="setWebUIPref('theme','light')" data-tr="☀️ Açık" data-en="☀️ Light">☀️ Açık</button>
+              </div>
+              <div class="atlas-ap-label" data-tr="Vurgu Rengi" data-en="Accent Color">Vurgu Rengi</div>
+              <div class="atlas-ap-row" style="justify-content:space-between;">
+                <button class="atlas-swatch-btn" id="apAccentCoral" style="background:#F59879;" title="Coral" onclick="setWebUIPref('palette','coral')"></button>
+                <button class="atlas-swatch-btn" id="apAccentOcean" style="background:#73B7FF;" title="Ocean" onclick="setWebUIPref('palette','ocean')"></button>
+                <button class="atlas-swatch-btn" id="apAccentForest" style="background:#72D6A0;" title="Forest" onclick="setWebUIPref('palette','forest')"></button>
+                <button class="atlas-swatch-btn" id="apAccentViolet" style="background:#C2A0FF;" title="Violet" onclick="setWebUIPref('palette','violet')"></button>
+              </div>
+              <button class="atlas-ap-sync" onclick="syncWebUIPrefsFromServer()" data-tr="↻ Uygulama temasıyla eşitle" data-en="↻ Sync with Android app">↻ Uygulama temasıyla eşitle</button>
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);">
+                <div class="atlas-ap-label" data-tr="Yönetici API Anahtarı" data-en="Admin API Token">Yönetici API Anahtarı</div>
+                <div class="atlas-ap-row" style="gap:4px;">
+                  <input type="password" id="atlasAdminTokenInput" placeholder="X-Atlas-Token" autocomplete="off" style="flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:11.5px;font-family:monospace;">
+                  <button class="atlas-ap-chip" onclick="saveAtlasAdminToken()" data-tr="Kaydet" data-en="Save">Kaydet</button>
+                </div>
+                <div id="atlasAdminTokenState" style="margin-top:4px;font-size:10.5px;color:var(--md-sys-color-on-surface-variant);"></div>
+              </div>
+            </div>
+          </div>
+          <button class="m3-pill-btn m3-ripple-container" onclick="openMediaRadioModal('radio')" title="İnternet Radyosu ve Yerel Medya / Radio & Local Media">
+            <span>🎵</span>
+            <span data-tr="Medya & Radyo" data-en="Media & Radio">Medya & Radyo</span>
+          </button>
           <button class="m3-pill-btn m3-ripple-container" onclick="openConnectModal()" title="VLC, TV ve Ağ Bağlantısı">
             <svg class="m3-icon" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/></svg>
             <span id="headerLanBadge">VLC & Cihazlar</span>
@@ -2964,6 +3441,140 @@ const material3HTML = `<!DOCTYPE html>
           </div>
         </div>
         <div id="esCustomList"></div>
+
+        <div class="atlas-src-section">Otomatik Yenileme Zamanlaması</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:10px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="esSchedChips">
+            <button class="m3-filter-chip" data-hours="0" onclick="setAutoRefreshHoursFromWeb(0)"><span>Kapalı</span></button>
+            <button class="m3-filter-chip" data-hours="6" onclick="setAutoRefreshHoursFromWeb(6)"><span>6 saat</span></button>
+            <button class="m3-filter-chip" data-hours="12" onclick="setAutoRefreshHoursFromWeb(12)"><span>12 saat</span></button>
+            <button class="m3-filter-chip" data-hours="24" onclick="setAutoRefreshHoursFromWeb(24)"><span>24 saat</span></button>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <div class="atlas-src-sub" style="white-space:normal;">Otomatik yenilemeden sonra akış sağlık taraması da çalıştır</div>
+            <label class="atlas-switch">
+              <input type="checkbox" id="esAutoHealthToggle" onchange="setAutoHealthCheckFromWeb(this.checked)">
+              <span class="atlas-slider"></span>
+            </label>
+          </div>
+          <div class="atlas-src-sub" id="esSchedInfo"></div>
+        </div>
+
+        <div class="atlas-src-section">EPG (TV Rehberi) Kaynakları</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span class="atlas-tag ok" id="esEpgStatusTag">EPG hazır</span>
+            <button class="m3-pill-btn m3-ripple-container" id="esEpgRefreshBtn" style="height:30px; padding:0 12px; font-size:11.5px;" onclick="refreshEpgFromWeb()">↻ EPG Yenile</button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="esEpgRegionsRow"></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <input type="url" id="esCustomEpgUrl" class="m3-text-field-input" style="flex:1; min-width:180px;" maxlength="512" placeholder="Özel XMLTV adresi (https://...xml.gz)">
+            <button class="m3-pill-btn primary" style="height:38px; padding:0 14px;" onclick="addCustomEpgUrlFromWeb()">+ Ekle</button>
+          </div>
+          <div id="esCustomEpgList"></div>
+        </div>
+
+        <div class="atlas-src-section">Kanal Filtreleme ve Temizlik</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+          <div class="atlas-src-sub" id="esPrefsSummary" style="white-space:normal;">Kanal kartlarından ★ favori, ✏ yeniden adlandır veya 👁 gizle kullanabilirsiniz.</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('hide_geo')">🌐 Geo-blocked Gizle</button>
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('hide_dead')">✕ Çevrimdışı Gizle</button>
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('unhide_all')">👁 Tümünü Göster</button>
+          </div>
+        </div>
+
+        <div class="atlas-src-section">Yedekle ve Geri Yükle</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="m3-pill-btn m3-ripple-container" href="/api/backup?download=1" onclick="if(atlasAdminToken){this.href='/api/backup?download=1&token='+encodeURIComponent(atlasAdminToken);}" style="text-decoration:none;">⬇ Yedek İndir (.json)</a>
+          <label class="m3-pill-btn m3-ripple-container" style="cursor:pointer;">
+            <span>⬆ Yedek Yükle (.json)</span>
+            <input type="file" id="esBackupInput" accept=".json,application/json" style="display:none;" onchange="restoreBackupFromWeb(this)">
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: EDIT CHANNEL PREFERENCES -->
+  <div class="m3-scrim" id="editChannelModal" onclick="if(event.target===this) closeEditChannelModal()">
+    <div class="m3-dialog" style="max-width: 440px;">
+      <div class="m3-sheet-handle"></div>
+      <div class="m3-dialog-header">
+        <div class="m3-dialog-title">✏ Kanalı Düzenle</div>
+        <button class="m3-icon-btn" onclick="closeEditChannelModal()" title="Kapat">
+          <svg class="m3-icon" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+      <div class="m3-dialog-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="atlas-src-sub" id="ecOrigInfo" style="white-space:normal;"></div>
+        <input type="text" id="ecCustomName" class="m3-text-field-input" maxlength="80" placeholder="Özel kanal adı (boş = varsayılan)">
+        <input type="text" id="ecCustomGroup" class="m3-text-field-input" maxlength="60" placeholder="Özel grup (boş = varsayılan)">
+        <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 2px;">
+          <span style="font-size:13px;">★ Favorilere ekle</span>
+          <label class="atlas-switch"><input type="checkbox" id="ecFav"><span class="atlas-slider"></span></label>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 2px;">
+          <span style="font-size:13px;">👁 Listeden (/live.m3u) gizle</span>
+          <label class="atlas-switch"><input type="checkbox" id="ecHidden"><span class="atlas-slider"></span></label>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px;">
+          <button class="m3-pill-btn" onclick="resetEditingChannelPref()">Sıfırla</button>
+          <button class="m3-pill-btn primary" onclick="saveEditingChannelPref()">Kaydet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: LOCAL MEDIA & INTERNET RADIO MODAL -->
+  <div class="m3-scrim" id="mediaRadioModal" onclick="if(event.target===this) closeMediaRadioModal()">
+    <div class="m3-dialog" style="max-width: 780px;">
+      <div class="m3-sheet-handle"></div>
+      <div class="m3-dialog-header">
+        <div class="m3-dialog-title" data-tr="🎵 Yerel Medya ve İnternet Radyosu" data-en="🎵 Local Media & Internet Radio">🎵 Yerel Medya ve İnternet Radyosu</div>
+        <button class="m3-icon-btn" onclick="closeMediaRadioModal()" title="Kapat">
+          <svg class="m3-icon" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+      <div class="m3-dialog-body">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center;">
+          <button class="atlas-ap-chip active" id="mrTabRadio" onclick="switchMediaRadioTab('radio')" data-tr="📻 İnternet Radyosu" data-en="📻 Internet Radio">📻 İnternet Radyosu</button>
+          <button class="atlas-ap-chip" id="mrTabMedia" onclick="switchMediaRadioTab('media')" data-tr="🎧 Yerel Medya" data-en="🎧 Local Media">🎧 Yerel Medya</button>
+          <div style="flex:1;"></div>
+          <button class="m3-pill-btn" onclick="copyEndpointPath('/radio.m3u', 'Radyo M3U kopyalandı!')" style="padding:5px 10px;font-size:11.5px;">/radio.m3u</button>
+          <button class="m3-pill-btn" onclick="copyEndpointPath('/media.m3u', 'Medya M3U kopyalandı!')" style="padding:5px 10px;font-size:11.5px;">/media.m3u</button>
+        </div>
+
+        <div id="mrPlayerBar" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:14px;background:var(--md-sys-color-surface-container-high);border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <span id="mrNowPlaying" style="font-size:12.5px;font-weight:600;color:var(--md-sys-color-on-surface);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+            <button class="atlas-ap-chip" onclick="stopMediaRadioPlayer()" data-tr="Durdur" data-en="Stop">Durdur</button>
+          </div>
+          <audio id="mrAudioEl" controls style="width:100%;height:36px;"></audio>
+          <video id="mrVideoEl" controls playsinline style="display:none;width:100%;max-height:280px;border-radius:10px;background:#000;"></video>
+        </div>
+
+        <div id="mrPaneRadio">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <input type="text" id="mrRadioName" placeholder="İstasyon adı / Name" style="flex:1;min-width:130px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;">
+            <input type="url" id="mrRadioUrl" placeholder="https://.../stream.mp3" style="flex:2;min-width:190px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;font-family:monospace;">
+            <input type="text" id="mrRadioGenre" placeholder="Tür / Genre" style="width:100px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;">
+            <button class="m3-pill-btn primary" onclick="addWebRadioStation()" style="padding:7px 12px;font-size:12px;" data-tr="+ Ekle" data-en="+ Add">+ Ekle</button>
+          </div>
+          <div id="mrRadioList" style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;"></div>
+        </div>
+
+        <div id="mrPaneMedia" style="display:none;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+            <label class="m3-pill-btn primary" style="cursor:pointer;padding:7px 12px;font-size:12px;">
+              <span data-tr="⬆ Dosya Yükle (MP3/FLAC/MP4/MKV)" data-en="⬆ Upload File (MP3/FLAC/MP4/MKV)">⬆ Dosya Yükle (MP3/FLAC/MP4/MKV)</span>
+              <input type="file" id="mrUploadInput" multiple accept=".mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.weba,.mp4,.m4v,.mkv,.webm,.mov,.avi,.ts" onchange="uploadWebMediaFiles(this)" style="display:none;">
+            </label>
+            <button class="m3-pill-btn" onclick="loadWebLocalMedia()" style="padding:7px 12px;font-size:12px;" data-tr="↻ Yenile" data-en="↻ Refresh">↻ Yenile</button>
+            <span id="mrMediaStats" style="font-size:11.5px;color:var(--md-sys-color-on-surface-variant);"></span>
+          </div>
+          <div id="mrMediaList" style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -2991,14 +3602,47 @@ const material3HTML = `<!DOCTYPE html>
     let authRequired = false;
     let currentAuthMode = 'login';
     let authToken = localStorage.getItem('anthology_token') || '';
+    const ATLAS_ADMIN_TOKEN_KEY = 'atlas_admin_token_v1';
+    let atlasAdminToken = localStorage.getItem(ATLAS_ADMIN_TOKEN_KEY) || '';
 
     function authHeaders() {
       const h = { 'Content-Type': 'application/json' };
       if (authToken) {
         h['Authorization'] = 'Bearer ' + authToken;
       }
+      if (atlasAdminToken) {
+        h['X-Atlas-Token'] = atlasAdminToken;
+      }
       return h;
     }
+
+    (function() {
+      var origFetch = window.fetch;
+      if (typeof origFetch !== 'function') return;
+      window.fetch = function(input, init) {
+        var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+        if (atlasAdminToken && urlStr.indexOf('/api/') >= 0) {
+          init = init ? Object.assign({}, init) : {};
+          if (init.headers instanceof Headers) {
+            if (!init.headers.has('X-Atlas-Token')) init.headers.set('X-Atlas-Token', atlasAdminToken);
+          } else {
+            var hdrs = Object.assign({}, init.headers || {});
+            if (!hdrs['X-Atlas-Token']) hdrs['X-Atlas-Token'] = atlasAdminToken;
+            init.headers = hdrs;
+          }
+        }
+        return origFetch.call(window, input, init).then(function(resp) {
+          if (resp && resp.status === 403 && resp.headers && resp.headers.get('X-Atlas-Admin-Required') === '1') {
+            var isEn = (document.documentElement.lang === 'en');
+            var msg = isEn
+              ? 'Admin API token required — open the top-right Theme menu to enter X-Atlas-Token.'
+              : 'Yönetici API anahtarı gerekli — sağ üst menüden X-Atlas-Token girin.';
+            if (typeof showToast === 'function') showToast(msg, '🔒');
+          }
+          return resp;
+        });
+      };
+    })();
 
     // Material 3 Ripple Effect Implementation
     document.addEventListener('pointerdown', (e) => {
@@ -3062,6 +3706,9 @@ const material3HTML = `<!DOCTYPE html>
         }
         if (data && data.multi_user !== undefined) {
           isMultiUser = !!data.multi_user;
+        }
+        if (data && data.ui_prefs) {
+          initWebUIPrefs(data.ui_prefs);
         }
       } catch (e) {}
     }
@@ -3855,8 +4502,11 @@ const material3HTML = `<!DOCTYPE html>
     let liveChannels = [];
     let liveGroups = [];
     let activeLiveGroup = 'all';
+    let showHiddenLive = false;
+    let livePrefsMeta = { hidden_count: 0, favorite_count: 0, renamed_count: 0 };
+    let editingChannelId = '';
     let liveHlsInstance = null;
-    let extraSourcesState = { config: null, stats: null, presets: [] };
+    let extraSourcesState = { config: null, stats: null, presets: [], epg_regions: [], epg_status: null, scheduler: null, prefs: null };
     let extraSourcesBusy = false;
     let liveHealthSummary = null;
     let liveChannelHealth = {};
@@ -3879,11 +4529,16 @@ const material3HTML = `<!DOCTYPE html>
       }
       grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:48px; color:var(--md-sys-color-on-surface-variant);">⏳ Canlı TV kanalları yükleniyor...</div>';
       try {
-        const res = await fetch('/api/live/channels', { headers: authHeaders() });
+        const res = await fetch('/api/live/channels' + (showHiddenLive ? '?include_hidden=1' : ''), { headers: authHeaders() });
         const data = await res.json();
         liveChannels = (data && data.channels) ? data.channels : [];
         liveGroups = (data && data.groups) ? data.groups : [];
-        if (activeLiveGroup !== 'all' && !liveGroups.some(g => g.name === activeLiveGroup)) {
+        livePrefsMeta = {
+          hidden_count: (data && data.hidden_count) || 0,
+          favorite_count: (data && data.favorite_count) || 0,
+          renamed_count: (data && data.renamed_count) || 0
+        };
+        if (activeLiveGroup !== 'all' && activeLiveGroup !== '__fav__' && !liveGroups.some(g => g.name === activeLiveGroup)) {
           activeLiveGroup = 'all';
         }
         renderLiveGroupChips();
@@ -3905,7 +4560,11 @@ const material3HTML = `<!DOCTYPE html>
           extraSourcesState = {
             config: esData.config || null,
             stats: esData.stats || null,
-            presets: esData.presets || []
+            presets: esData.presets || [],
+            epg_regions: esData.epg_regions || [],
+            epg_status: esData.epg_status || null,
+            scheduler: esData.scheduler || null,
+            prefs: esData.prefs || null
           };
         }
         if (hRes.ok) {
@@ -3999,9 +4658,13 @@ const material3HTML = `<!DOCTYPE html>
         if (res.ok) {
           const data = await res.json();
           extraSourcesState = {
-            config: data.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [] },
+            config: data.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [], enabled_epg_regions: [], custom_epg_urls: [], auto_refresh_hours: 12, auto_health_check: false },
             stats: data.stats || null,
-            presets: data.presets || []
+            presets: data.presets || [],
+            epg_regions: data.epg_regions || [],
+            epg_status: data.epg_status || null,
+            scheduler: data.scheduler || null,
+            prefs: data.prefs || null
           };
           renderExtraSourcesModal();
           renderLiveSummaryBar();
@@ -4096,6 +4759,77 @@ const material3HTML = `<!DOCTYPE html>
           '</div>';
         }).join('');
       }
+
+      // Auto-refresh schedule controls
+      const curHours = Number(cfg.auto_refresh_hours || 0);
+      document.querySelectorAll('#esSchedChips button').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.hours) === curHours);
+        btn.disabled = extraSourcesBusy;
+      });
+      const ahEl = document.getElementById('esAutoHealthToggle');
+      if (ahEl) {
+        ahEl.checked = !!cfg.auto_health_check;
+        ahEl.disabled = extraSourcesBusy || curHours === 0;
+      }
+      const schedInfo = document.getElementById('esSchedInfo');
+      const sc = extraSourcesState.scheduler;
+      if (schedInfo) {
+        if (curHours === 0) {
+          schedInfo.textContent = 'Otomatik yenileme kapalı.';
+        } else if (sc && sc.next_run_at > 0) {
+          schedInfo.textContent = 'Sonraki yenileme: ' + new Date(sc.next_run_at * 1000).toLocaleString();
+        } else {
+          schedInfo.textContent = 'Her ' + curHours + ' saatte bir listeler ve EPG otomatik güncellenir.';
+        }
+      }
+
+      // Regional EPG (TR + AZ/BG/CY + custom XMLTV URLs)
+      const epgSt = extraSourcesState.epg_status;
+      const epgTag = document.getElementById('esEpgStatusTag');
+      if (epgTag) {
+        if (epgSt && epgSt.channels_matched > 0) {
+          epgTag.textContent = '✓ ' + epgSt.channels_matched + ' kanal • ' + (epgSt.total_programmes || 0) + ' program';
+        } else {
+          epgTag.textContent = 'EPG henüz yüklenmedi';
+        }
+      }
+      const manualRegions = new Set(cfg.enabled_epg_regions || []);
+      const autoRegions = new Set();
+      if (enabledSet.has('freetv_az') || enabledSet.has('iptv_org_az')) autoRegions.add('az');
+      if (enabledSet.has('freetv_bg')) autoRegions.add('bg');
+      if (enabledSet.has('iptv_org_cy')) autoRegions.add('cy');
+      const regRow = document.getElementById('esEpgRegionsRow');
+      if (regRow) {
+        let rHtml = '<span class="atlas-tag ok">TR (Her zaman açık)</span>';
+        const regionDefs = [
+          { code: 'az', label: 'AZ · Azerbaycan' },
+          { code: 'bg', label: 'BG · Bulgaristan' },
+          { code: 'cy', label: 'CY · Kıbrıs' }
+        ];
+        regionDefs.forEach(rd => {
+          const isAuto = autoRegions.has(rd.code);
+          const isOn = isAuto || manualRegions.has(rd.code);
+          rHtml += '<button class="m3-filter-chip ' + (isOn ? 'active' : '') + '" ' + (extraSourcesBusy ? 'disabled ' : '') + 'data-reg="' + rd.code + '" onclick="toggleEpgRegionFromWeb(this.dataset.reg)"><span>' + escapeHtml(rd.label) + (isAuto ? ' (Oto)' : '') + '</span></button>';
+        });
+        regRow.innerHTML = rHtml;
+      }
+      const cEpgEl = document.getElementById('esCustomEpgList');
+      const cEpgUrls = cfg.custom_epg_urls || [];
+      if (cEpgEl) {
+        cEpgEl.innerHTML = cEpgUrls.map((u, idx) =>
+          '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0;">' +
+            '<span class="atlas-src-sub" style="font-family:monospace; flex:1;" title="' + escapeHtml(u) + '">📺 ' + escapeHtml(u) + '</span>' +
+            '<button class="m3-card-btn danger" style="padding:4px 7px; min-width:auto;" ' + (extraSourcesBusy ? 'disabled ' : '') + 'onclick="removeCustomEpgUrlFromWeb(' + idx + ')">✕</button>' +
+          '</div>'
+        ).join('');
+      }
+
+      // Channel prefs summary
+      const pf = extraSourcesState.prefs || livePrefsMeta;
+      const pfEl = document.getElementById('esPrefsSummary');
+      if (pfEl) {
+        pfEl.textContent = '★ ' + (pf.favorite_count || 0) + ' favori • 👁 ' + (pf.hidden_count || 0) + ' gizli • ✏ ' + (pf.renamed_count || 0) + ' yeniden adlandırılmış';
+      }
     }
 
     async function saveExtraSourcesConfig(nextCfg, toastMsg) {
@@ -4115,7 +4849,11 @@ const material3HTML = `<!DOCTYPE html>
         extraSourcesState = {
           config: data.config || nextCfg,
           stats: data.stats || extraSourcesState.stats,
-          presets: data.presets || extraSourcesState.presets
+          presets: data.presets || extraSourcesState.presets,
+          epg_regions: data.epg_regions || extraSourcesState.epg_regions,
+          epg_status: data.epg_status || extraSourcesState.epg_status,
+          scheduler: data.scheduler || extraSourcesState.scheduler,
+          prefs: data.prefs || extraSourcesState.prefs
         };
         if (toastMsg) showToast(toastMsg);
         await loadLiveChannels(true);
@@ -4129,12 +4867,219 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     function cloneExtraCfg() {
-      const c = extraSourcesState.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [] };
+      const c = extraSourcesState.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [], enabled_epg_regions: [], custom_epg_urls: [], auto_refresh_hours: 12, auto_health_check: false };
       return {
         include_new_channels: !!c.include_new_channels,
         enabled_builtins: (c.enabled_builtins || []).slice(),
-        custom_sources: (c.custom_sources || []).map(x => Object.assign({}, x))
+        custom_sources: (c.custom_sources || []).map(x => Object.assign({}, x)),
+        enabled_epg_regions: (c.enabled_epg_regions || []).slice(),
+        custom_epg_urls: (c.custom_epg_urls || []).slice(),
+        auto_refresh_hours: Number(c.auto_refresh_hours || 0),
+        auto_health_check: !!c.auto_health_check
       };
+    }
+
+    function setAutoRefreshHoursFromWeb(hours) {
+      const cfg = cloneExtraCfg();
+      cfg.auto_refresh_hours = hours;
+      saveExtraSourcesConfig(cfg, hours > 0 ? ('Otomatik yenileme: ' + hours + ' saat') : 'Otomatik yenileme kapatıldı');
+    }
+
+    function setAutoHealthCheckFromWeb(checked) {
+      const cfg = cloneExtraCfg();
+      cfg.auto_health_check = !!checked;
+      saveExtraSourcesConfig(cfg);
+    }
+
+    function toggleEpgRegionFromWeb(code) {
+      const cfg = cloneExtraCfg();
+      const set = new Set(cfg.enabled_epg_regions || []);
+      if (set.has(code)) set.delete(code);
+      else set.add(code);
+      cfg.enabled_epg_regions = Array.from(set);
+      saveExtraSourcesConfig(cfg, 'EPG bölgesi güncellendi: ' + code.toUpperCase());
+    }
+
+    function addCustomEpgUrlFromWeb() {
+      const el = document.getElementById('esCustomEpgUrl');
+      const raw = (el.value || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(raw)) {
+        showToast('Geçerli bir http:// veya https:// XMLTV adresi girin', '⚠');
+        return;
+      }
+      const cfg = cloneExtraCfg();
+      if (cfg.custom_epg_urls.some(u => u.toLowerCase() === raw.toLowerCase())) {
+        showToast('Bu EPG adresi zaten ekli', '⚠');
+        return;
+      }
+      cfg.custom_epg_urls.push(raw);
+      el.value = '';
+      saveExtraSourcesConfig(cfg, 'Özel EPG kaynağı eklendi');
+    }
+
+    function removeCustomEpgUrlFromWeb(idx) {
+      const cfg = cloneExtraCfg();
+      cfg.custom_epg_urls.splice(idx, 1);
+      saveExtraSourcesConfig(cfg, 'EPG kaynağı kaldırıldı');
+    }
+
+    async function refreshEpgFromWeb() {
+      const btn = document.getElementById('esEpgRefreshBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Güncelleniyor...'; }
+      try {
+        const res = await fetch('/api/live/epg/refresh', { method: 'POST', headers: authHeaders() });
+        const data = await res.json();
+        if (res.ok && data.epg) {
+          extraSourcesState.epg_status = data.epg;
+          renderExtraSourcesModal();
+          showToast('EPG güncellendi: ' + data.epg.channels_matched + ' kanal');
+        }
+      } catch (e) {
+        showToast('EPG güncellenemedi', '⚠');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '↻ EPG Yenile'; }
+      }
+    }
+
+    async function runBulkChannelPref(action) {
+      try {
+        const res = await fetch('/api/live/prefs/bulk', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({ action: action })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          extraSourcesState.prefs = data.summary || extraSourcesState.prefs;
+          showToast((data.affected || 0) + ' kanal güncellendi');
+          await loadLiveChannels(true);
+          renderExtraSourcesModal();
+        }
+      } catch (e) {
+        showToast('Toplu işlem başarısız', '⚠');
+      }
+    }
+
+    async function restoreBackupFromWeb(input) {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      const text = await file.text();
+      extraSourcesBusy = true;
+      renderExtraSourcesModal();
+      try {
+        const res = await fetch('/api/backup/restore', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: text
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || 'Geri yükleme başarısız', '⚠');
+          return;
+        }
+        extraSourcesState.config = data.config || extraSourcesState.config;
+        extraSourcesState.stats = data.stats || extraSourcesState.stats;
+        extraSourcesState.scheduler = data.scheduler || extraSourcesState.scheduler;
+        extraSourcesState.prefs = data.prefs || extraSourcesState.prefs;
+        showToast('Yedek başarıyla geri yüklendi');
+        await loadLiveChannels(true);
+        await loadLibrary();
+      } catch (e) {
+        showToast('Yedek dosyası okunamadı', '⚠');
+      } finally {
+        extraSourcesBusy = false;
+        renderExtraSourcesModal();
+      }
+    }
+
+    async function toggleShowHiddenLive() {
+      showHiddenLive = !showHiddenLive;
+      await loadLiveChannels(true);
+    }
+
+    async function quickToggleChannelPref(channelId, field) {
+      const ch = liveChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      const pref = {
+        hidden: field === 'hidden' ? !ch.hidden : !!ch.hidden,
+        favorite: field === 'favorite' ? !ch.favorite : !!ch.favorite,
+        custom_name: ch.custom_name || '',
+        custom_group: ch.custom_group || ''
+      };
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(channelId), {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify(pref)
+        });
+        if (res.ok) {
+          await loadLiveChannels(true);
+          showToast(field === 'favorite' ? (pref.favorite ? 'Favorilere eklendi ★' : 'Favorilerden çıkarıldı') : (pref.hidden ? 'Kanal gizlendi' : 'Kanal görünür yapıldı'));
+        }
+      } catch (e) {
+        showToast('Tercih kaydedilemedi', '⚠');
+      }
+    }
+
+    function openEditChannelModal(channelId) {
+      const ch = liveChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      editingChannelId = channelId;
+      const origName = ch.original_name || ch.name;
+      const origGroup = ch.original_group || ch.clean_group;
+      document.getElementById('ecOrigInfo').textContent = 'Orijinal: ' + origName + ' (' + origGroup + ') • ID: ' + ch.id;
+      document.getElementById('ecCustomName').value = ch.custom_name || '';
+      document.getElementById('ecCustomGroup').value = ch.custom_group || '';
+      document.getElementById('ecFav').checked = !!ch.favorite;
+      document.getElementById('ecHidden').checked = !!ch.hidden;
+      document.getElementById('editChannelModal').classList.add('open');
+    }
+
+    function closeEditChannelModal() {
+      document.getElementById('editChannelModal').classList.remove('open');
+      editingChannelId = '';
+    }
+
+    async function saveEditingChannelPref() {
+      if (!editingChannelId) return;
+      const pref = {
+        custom_name: (document.getElementById('ecCustomName').value || '').trim(),
+        custom_group: (document.getElementById('ecCustomGroup').value || '').trim(),
+        favorite: !!document.getElementById('ecFav').checked,
+        hidden: !!document.getElementById('ecHidden').checked
+      };
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(editingChannelId), {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify(pref)
+        });
+        if (res.ok) {
+          closeEditChannelModal();
+          await loadLiveChannels(true);
+          showToast('Kanal güncellendi');
+        }
+      } catch (e) {
+        showToast('Kaydedilemedi', '⚠');
+      }
+    }
+
+    async function resetEditingChannelPref() {
+      if (!editingChannelId) return;
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(editingChannelId), {
+          method: 'DELETE',
+          headers: authHeaders()
+        });
+        if (res.ok) {
+          closeEditChannelModal();
+          await loadLiveChannels(true);
+          showToast('Kanal varsayılana sıfırlandı');
+        }
+      } catch (e) {
+        showToast('Sıfırlanamadı', '⚠');
+      }
     }
 
     function toggleIncludeNewExtra(checked) {
@@ -4289,6 +5234,15 @@ const material3HTML = `<!DOCTYPE html>
       let html = '<button class="m3-filter-chip ' + (activeLiveGroup === 'all' ? 'active ' : '') + 'm3-ripple-container" data-group="all" onclick="filterLiveGroup(this.dataset.group, this)">' +
         '<svg class="m3-icon m3-chip-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>' +
         '<span>Tümü (' + liveChannels.length + ')</span></button>';
+      if (livePrefsMeta.favorite_count > 0 || activeLiveGroup === '__fav__') {
+        const favCount = liveChannels.filter(c => c.favorite).length;
+        html += '<button class="m3-filter-chip ' + (activeLiveGroup === '__fav__' ? 'active ' : '') + 'm3-ripple-container" data-group="__fav__" onclick="filterLiveGroup(this.dataset.group, this)">' +
+          '<span>★ Favoriler (' + favCount + ')</span></button>';
+      }
+      if (livePrefsMeta.hidden_count > 0 || showHiddenLive) {
+        html += '<button class="m3-filter-chip ' + (showHiddenLive ? 'active ' : '') + 'm3-ripple-container" onclick="toggleShowHiddenLive()">' +
+          '<span>👁 Gizliler (' + livePrefsMeta.hidden_count + ')</span></button>';
+      }
       liveGroups.forEach(g => {
         const isActive = activeLiveGroup === g.name;
         html += '<button class="m3-filter-chip ' + (isActive ? 'active ' : '') + 'm3-ripple-container" data-group="' + escapeHtml(g.name) + '" onclick="filterLiveGroup(this.dataset.group, this)">' +
@@ -4445,8 +5399,9 @@ const material3HTML = `<!DOCTYPE html>
       const q = (document.getElementById('liveSearchInput')?.value || '').trim().toLowerCase();
 
       const filtered = liveChannels.filter(ch => {
-        if (activeLiveGroup !== 'all' && ch.clean_group !== activeLiveGroup) return false;
-        if (q && !(ch.name.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q) || ch.clean_group.toLowerCase().includes(q))) return false;
+        if (activeLiveGroup === '__fav__' && !ch.favorite) return false;
+        if (activeLiveGroup !== 'all' && activeLiveGroup !== '__fav__' && ch.clean_group !== activeLiveGroup) return false;
+        if (q && !(ch.name.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q) || ch.clean_group.toLowerCase().includes(q) || (ch.original_name && ch.original_name.toLowerCase().includes(q)))) return false;
         return true;
       });
 
@@ -4472,12 +5427,17 @@ const material3HTML = `<!DOCTYPE html>
         } else if (hInfo && hInfo.status === 'dead') {
           healthDot = '<span class="atlas-health-dot dead" title="Çevrimdışı"></span>';
         }
-        return '<div class="m3-live-card">' +
+        return '<div class="m3-live-card" style="' + (ch.hidden ? 'opacity:0.52; border-style:dashed;' : '') + '">' +
           '<div class="m3-live-head">' +
             '<img class="m3-live-logo" src="' + escapeHtml(ch.logo || '') + '" loading="lazy" alt="' + escapeHtml(ch.name) + '" onerror="this.style.visibility=\'hidden\'">' +
             '<div class="m3-live-meta">' +
-              '<div class="m3-live-name" style="display:flex; align-items:center; gap:6px;" title="' + escapeHtml(ch.name) + '">' + healthDot + '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(ch.name) + '</span></div>' +
-              '<div class="m3-live-group">' + escapeHtml(ch.clean_group) + escapeHtml(extra) + '</div>' +
+              '<div class="m3-live-name" style="display:flex; align-items:center; gap:6px;" title="' + escapeHtml(ch.name) + '">' + healthDot + (ch.favorite ? '<span style="color:var(--atlas-gold);">★</span>' : '') + '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(ch.name) + '</span></div>' +
+              '<div class="m3-live-group">' + escapeHtml(ch.clean_group) + escapeHtml(extra) + (ch.hidden ? ' • Gizli' : '') + '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:2px; flex-shrink:0;">' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:13px; color:' + (ch.favorite ? 'var(--atlas-gold)' : 'var(--md-sys-color-on-surface-variant)') + ';" data-id="' + escapeHtml(ch.id) + '" onclick="quickToggleChannelPref(this.dataset.id, \'favorite\')" title="Favori">' + (ch.favorite ? '★' : '☆') + '</button>' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:12px;" data-id="' + escapeHtml(ch.id) + '" onclick="openEditChannelModal(this.dataset.id)" title="Düzenle / Yeniden adlandır">✏</button>' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:12px;" data-id="' + escapeHtml(ch.id) + '" onclick="quickToggleChannelPref(this.dataset.id, \'hidden\')" title="' + (ch.hidden ? 'Görünür yap' : 'Gizle') + '">' + (ch.hidden ? '👁‍🗨' : '👁') + '</button>' +
             '</div>' +
           '</div>' +
           '<div class="m3-live-actions">' +
@@ -4489,8 +5449,436 @@ const material3HTML = `<!DOCTYPE html>
       }).join('');
     }
 
+    // Tier 3: Web UI theme sync (Dark/Light + 4 accents) & EN/TR language toggle
+    var ATLAS_UI_STORAGE_KEY = 'atlas_ui_prefs_v1';
+    var atlasServerUIPrefs = { theme: 'dark', palette: 'coral', lang: 'tr' };
+    var atlasActiveUIPrefs = { theme: 'dark', palette: 'coral', lang: 'tr' };
+    var ATLAS_TR_TO_EN = {
+      'WebDAV Çevrimiçi': 'WebDAV Online',
+      'VLC & Cihazlar': 'VLC & Devices',
+      'Keşfet': 'Discover',
+      'Kütüphane': 'Library',
+      'Kütüphanem': 'My Library',
+      'Canlı TV': 'Live TV',
+      'Sağlayıcılar': 'Providers',
+      'Tümü': 'All',
+      '🎬 Filmler': '🎬 Movies',
+      '📺 Diziler': '📺 Series',
+      '⛩️ Animeler': '⛩️ Anime',
+      'Arama Sonuçları': 'Search Results',
+      'Kütüphanemdeki İçerikler': 'My Library Items',
+      'Tümünü VLC\'de Aç': 'Open All in VLC',
+      'M3U Kopyala': 'Copy M3U',
+      'Rehber': 'Guide',
+      'VLC\'de Aç': 'Open in VLC',
+      '/live.m3u Kopyala': 'Copy /live.m3u',
+      '⬇ M3U İndir': '⬇ Download M3U',
+      '⚙ Akış Listeleri': '⚙ Playlists & EPG',
+      '🩺 Sağlık Kontrolü': '🩺 Health Check',
+      'Canlı TV Kanalları': 'Live TV Channels',
+      'Yükleniyor...': 'Loading...',
+      'Kayıtlı 34 Sağlayıcı Motoru': 'Registered Provider Engines',
+      'Atlas Akıllı Çözücü Aktif': 'Atlas Smart Resolver Active',
+      'Atlas Hesabı': 'Atlas Account',
+      'Akış Listeleri ve EPG': 'Playlists & EPG',
+      'Kanal Düzenle': 'Edit Channel',
+      'Kaydet': 'Save',
+      'Kapat': 'Close',
+      'İptal': 'Cancel',
+      'Sıfırla': 'Reset',
+      'Gizle': 'Hide',
+      'Göster': 'Show',
+      '▶ İzle': '▶ Watch',
+      '⚡ Kaynaklar': '⚡ Sources',
+      'Yedekle & Geri Yükle': 'Backup & Restore',
+      'Yedeği İndir': 'Download Backup',
+      'Yedekten Geri Yükle': 'Restore Backup',
+      'Medya & Radyo': 'Media & Radio'
+    };
+    var ATLAS_PLACEHOLDER_EN = {
+      'searchInput': 'Search movies, series, or anime (e.g. Solo Leveling, Inception, Breaking Bad)...',
+      'liveSearchInput': 'Search channels (e.g. TRT 1, BNT 1, NTV, Sports)...'
+    };
+
+    function applyWebUIPrefs(prefs) {
+      var theme = (prefs && prefs.theme === 'light') ? 'light' : 'dark';
+      var palette = (prefs && ['coral','ocean','forest','violet'].indexOf(prefs.palette) >= 0) ? prefs.palette : 'coral';
+      var lang = (prefs && prefs.lang === 'en') ? 'en' : 'tr';
+      atlasActiveUIPrefs = { theme: theme, palette: palette, lang: lang };
+
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-accent', palette);
+      document.documentElement.lang = lang;
+      var metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#F3F6FA' : '#0A101D');
+
+      var iconEl = document.getElementById('atlasThemeBadgeIcon');
+      if (iconEl) iconEl.textContent = theme === 'light' ? '☀️' : '🌙';
+      var langEl = document.getElementById('atlasLangBadge');
+      if (langEl) langEl.textContent = lang.toUpperCase();
+
+      var ids = [
+        ['apLangTr', lang === 'tr'],
+        ['apLangEn', lang === 'en'],
+        ['apThemeDark', theme === 'dark'],
+        ['apThemeLight', theme === 'light'],
+        ['apAccentCoral', palette === 'coral'],
+        ['apAccentOcean', palette === 'ocean'],
+        ['apAccentForest', palette === 'forest'],
+        ['apAccentViolet', palette === 'violet']
+      ];
+      for (var i = 0; i < ids.length; i++) {
+        var el = document.getElementById(ids[i][0]);
+        if (el) el.classList.toggle('active', ids[i][1]);
+      }
+      applyWebLanguage(lang);
+    }
+
+    function applyWebLanguage(lang) {
+      var nodes = document.querySelectorAll('[data-tr][data-en]');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].textContent = lang === 'en' ? nodes[i].getAttribute('data-en') : nodes[i].getAttribute('data-tr');
+      }
+      var targets = document.querySelectorAll('.m3-rail-label, .m3-bottom-label, .m3-status-chip span, .m3-top-actions span, .m3-filter-chip span, .m3-section-title, .m3-section-subtitle, .m3-banner-actions span, .m3-dialog-title, .m3-live-actions button');
+      for (var j = 0; j < targets.length; j++) {
+        var el = targets[j];
+        if (el.children && el.children.length > 0) continue;
+        var orig = el.getAttribute('data-atlas-orig');
+        if (!orig) {
+          var cur = (el.textContent || '').trim();
+          if (ATLAS_TR_TO_EN[cur]) {
+            el.setAttribute('data-atlas-orig', cur);
+            orig = cur;
+          }
+        }
+        if (orig && ATLAS_TR_TO_EN[orig]) {
+          el.textContent = lang === 'en' ? ATLAS_TR_TO_EN[orig] : orig;
+        }
+      }
+      for (var id in ATLAS_PLACEHOLDER_EN) {
+        var inp = document.getElementById(id);
+        if (!inp) continue;
+        if (!inp.getAttribute('data-atlas-ph')) {
+          inp.setAttribute('data-atlas-ph', inp.getAttribute('placeholder') || '');
+        }
+        inp.setAttribute('placeholder', lang === 'en' ? ATLAS_PLACEHOLDER_EN[id] : inp.getAttribute('data-atlas-ph'));
+      }
+    }
+
+    function initWebUIPrefs(serverPrefs) {
+      if (serverPrefs) {
+        atlasServerUIPrefs = {
+          theme: serverPrefs.theme || 'dark',
+          palette: serverPrefs.palette || 'coral',
+          lang: serverPrefs.lang || 'tr'
+        };
+      }
+      var saved = null;
+      try {
+        var raw = localStorage.getItem(ATLAS_UI_STORAGE_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch (e) {}
+      if (saved && saved.manual) {
+        applyWebUIPrefs(saved);
+      } else {
+        applyWebUIPrefs(atlasServerUIPrefs);
+      }
+    }
+
+    function toggleAppearanceMenu(ev) {
+      if (ev) ev.stopPropagation();
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.toggle('open');
+    }
+
+    document.addEventListener('click', function() {
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.remove('open');
+    });
+
+    function setWebUIPref(key, value) {
+      var next = {
+        theme: atlasActiveUIPrefs.theme,
+        palette: atlasActiveUIPrefs.palette,
+        lang: atlasActiveUIPrefs.lang,
+        manual: true
+      };
+      next[key] = value;
+      applyWebUIPrefs(next);
+      try { localStorage.setItem(ATLAS_UI_STORAGE_KEY, JSON.stringify(next)); } catch (e) {}
+    }
+
+    async function syncWebUIPrefsFromServer() {
+      try { localStorage.removeItem(ATLAS_UI_STORAGE_KEY); } catch (e) {}
+      try {
+        var res = await fetch('/api/ui-prefs', { headers: authHeaders() });
+        var data = await res.json();
+        if (data && data.prefs) {
+          atlasServerUIPrefs = data.prefs;
+        }
+      } catch (e) {}
+      applyWebUIPrefs(atlasServerUIPrefs);
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.remove('open');
+    }
+
+    // Re-apply active language after dynamic channel cards render
+    var _origRenderLiveChannels = typeof renderLiveChannels === 'function' ? renderLiveChannels : null;
+    if (_origRenderLiveChannels) {
+      renderLiveChannels = function() {
+        var out = _origRenderLiveChannels.apply(this, arguments);
+        if (atlasActiveUIPrefs.lang === 'en') applyWebLanguage('en');
+        return out;
+      };
+    }
+
+    function updateAtlasAdminTokenUI() {
+      var inp = document.getElementById('atlasAdminTokenInput');
+      if (inp && inp.value !== atlasAdminToken) inp.value = atlasAdminToken;
+      var st = document.getElementById('atlasAdminTokenState');
+      if (st) {
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        st.textContent = atlasAdminToken
+          ? (isEn ? '✓ Token saved in this browser' : '✓ Anahtar bu tarayıcıda kayıtlı')
+          : (isEn ? 'Optional — only needed in read-only mode' : 'İsteğe bağlı — salt-okunur modda gerekir');
+      }
+    }
+
+    function saveAtlasAdminToken() {
+      var inp = document.getElementById('atlasAdminTokenInput');
+      atlasAdminToken = inp ? inp.value.trim() : '';
+      try {
+        if (atlasAdminToken) localStorage.setItem(ATLAS_ADMIN_TOKEN_KEY, atlasAdminToken);
+        else localStorage.removeItem(ATLAS_ADMIN_TOKEN_KEY);
+      } catch (e) {}
+      updateAtlasAdminTokenUI();
+      var isEn = atlasActiveUIPrefs.lang === 'en';
+      if (typeof showToast === 'function') {
+        showToast(atlasAdminToken
+          ? (isEn ? 'Admin token saved' : 'Yönetici anahtarı kaydedildi')
+          : (isEn ? 'Admin token cleared' : 'Yönetici anahtarı temizlendi'), '🔑');
+      }
+    }
+
+    var mrActiveHls = null;
+    function escapeHtmlAtlas(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatBytesAtlas(n) {
+      if (!n || n < 1024) return (n || 0) + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+      return (n / 1073741824).toFixed(2) + ' GB';
+    }
+
+    function openMediaRadioModal(tab) {
+      var modal = document.getElementById('mediaRadioModal');
+      if (modal) modal.classList.add('open');
+      switchMediaRadioTab(tab || 'radio');
+    }
+
+    function closeMediaRadioModal() {
+      var modal = document.getElementById('mediaRadioModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function switchMediaRadioTab(tab) {
+      var isRadio = tab !== 'media';
+      var rPane = document.getElementById('mrPaneRadio');
+      var mPane = document.getElementById('mrPaneMedia');
+      var rBtn = document.getElementById('mrTabRadio');
+      var mBtn = document.getElementById('mrTabMedia');
+      if (rPane) rPane.style.display = isRadio ? '' : 'none';
+      if (mPane) mPane.style.display = isRadio ? 'none' : '';
+      if (rBtn) rBtn.classList.toggle('active', isRadio);
+      if (mBtn) mBtn.classList.toggle('active', !isRadio);
+      if (isRadio) loadWebRadioStations();
+      else loadWebLocalMedia();
+    }
+
+    function stopMediaRadioPlayer() {
+      if (mrActiveHls) {
+        try { mrActiveHls.destroy(); } catch (e) {}
+        mrActiveHls = null;
+      }
+      var a = document.getElementById('mrAudioEl');
+      var v = document.getElementById('mrVideoEl');
+      if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); v.style.display = 'none'; }
+      var bar = document.getElementById('mrPlayerBar');
+      if (bar) bar.style.display = 'none';
+    }
+
+    function playMediaRadioItem(title, url, kind) {
+      stopMediaRadioPlayer();
+      var bar = document.getElementById('mrPlayerBar');
+      var lbl = document.getElementById('mrNowPlaying');
+      var a = document.getElementById('mrAudioEl');
+      var v = document.getElementById('mrVideoEl');
+      if (lbl) lbl.textContent = (kind === 'video' ? '🎬 ' : '🎵 ') + title;
+      if (bar) bar.style.display = '';
+      var isHls = /\.m3u8(\?|$)/i.test(url);
+      if (kind === 'video' && v) {
+        if (a) a.style.display = 'none';
+        v.style.display = '';
+        v.src = url;
+        v.play().catch(function() {});
+        return;
+      }
+      if (v) v.style.display = 'none';
+      if (a) {
+        a.style.display = '';
+        if (isHls && typeof Hls !== 'undefined' && Hls.isSupported() && !a.canPlayType('application/vnd.apple.mpegurl')) {
+          mrActiveHls = new Hls();
+          mrActiveHls.loadSource(url);
+          mrActiveHls.attachMedia(a);
+          mrActiveHls.on(Hls.Events.MANIFEST_PARSED, function() { a.play().catch(function() {}); });
+        } else {
+          a.src = url;
+          a.play().catch(function() {});
+        }
+      }
+    }
+
+    async function loadWebRadioStations() {
+      var listEl = document.getElementById('mrRadioList');
+      if (!listEl) return;
+      try {
+        var res = await fetch('/api/radio', { headers: authHeaders() });
+        var data = await res.json();
+        var stations = (data && data.stations) ? data.stations : [];
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        if (!stations.length) {
+          listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--md-sys-color-on-surface-variant);font-size:12.5px;">' + (isEn ? 'No radio stations yet.' : 'Henüz radyo istasyonu yok.') + '</div>';
+          return;
+        }
+        listEl.innerHTML = stations.map(function(st) {
+          var badge = st.country ? (' <span style="opacity:0.7;font-size:11px;">· ' + escapeHtmlAtlas(st.country) + '</span>') : '';
+          var delBtn = st.builtin ? '' : '<button class="atlas-ap-chip" onclick="deleteWebRadioStation(\'' + escapeHtmlAtlas(st.id) + '\')" title="Sil">✕</button>';
+          var safeUrl = encodeURIComponent(st.url || '');
+          var safeName = encodeURIComponent(st.name || '');
+          return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);opacity:' + (st.enabled ? '1' : '0.55') + ';">'
+            + '<button class="atlas-ap-chip active" onclick="playMediaRadioItem(decodeURIComponent(\'' + safeName + '\'), decodeURIComponent(\'' + safeUrl + '\'), \'audio\')">▶</button>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlAtlas(st.name) + badge + '</div>'
+            + '<div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlAtlas(st.genre || '') + '</div>'
+            + '</div>'
+            + '<button class="atlas-ap-chip" onclick="toggleWebRadioStation(\'' + escapeHtmlAtlas(st.id) + '\',' + (!st.enabled) + ')">' + (st.enabled ? (isEn ? 'ON' : 'AÇIK') : (isEn ? 'OFF' : 'KAPALI')) + '</button>'
+            + delBtn
+            + '</div>';
+        }).join('');
+      } catch (e) {
+        listEl.innerHTML = '<div style="color:#f87171;font-size:12px;">Failed to load radio stations.</div>';
+      }
+    }
+
+    async function addWebRadioStation() {
+      var nameEl = document.getElementById('mrRadioName');
+      var urlEl = document.getElementById('mrRadioUrl');
+      var genreEl = document.getElementById('mrRadioGenre');
+      var name = nameEl ? nameEl.value.trim() : '';
+      var url = urlEl ? urlEl.value.trim() : '';
+      var genre = genreEl ? genreEl.value.trim() : '';
+      if (!name || !url) return;
+      var res = await fetch('/api/radio', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ name: name, url: url, genre: genre })
+      });
+      if (res.ok) {
+        if (nameEl) nameEl.value = '';
+        if (urlEl) urlEl.value = '';
+        if (genreEl) genreEl.value = '';
+        loadWebRadioStations();
+      }
+    }
+
+    async function toggleWebRadioStation(id, enabled) {
+      var res = await fetch('/api/radio/' + encodeURIComponent(id), {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: !!enabled })
+      });
+      if (res.ok) loadWebRadioStations();
+    }
+
+    async function deleteWebRadioStation(id) {
+      var res = await fetch('/api/radio/' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      if (res.ok) loadWebRadioStations();
+    }
+
+    async function loadWebLocalMedia() {
+      var listEl = document.getElementById('mrMediaList');
+      var statsEl = document.getElementById('mrMediaStats');
+      if (!listEl) return;
+      try {
+        var res = await fetch('/api/media', { headers: authHeaders() });
+        var data = await res.json();
+        var items = (data && data.items) ? data.items : [];
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        if (statsEl) {
+          statsEl.textContent = (data.audio_count || 0) + ' ' + (isEn ? 'audio' : 'ses') + ' · ' + (data.video_count || 0) + ' video · ' + formatBytesAtlas(data.total_bytes || 0);
+        }
+        if (!items.length) {
+          listEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--md-sys-color-on-surface-variant);font-size:12.5px;">'
+            + (isEn ? 'No local media files yet. Upload MP3, FLAC, MP4, or MKV files above or import from the Android app.' : 'Henüz yerel medya dosyası yok. Yukarıdan MP3, FLAC, MP4 veya MKV yükleyin ya da Android uygulamasından içe aktarın.')
+            + '</div>';
+          return;
+        }
+        listEl.innerHTML = items.map(function(it) {
+          var icon = it.kind === 'video' ? '🎬' : '🎵';
+          var safeUrl = encodeURIComponent(it.url || ('/media/file/' + it.id));
+          var safeName = encodeURIComponent(it.name || '');
+          var delBtn = it.deletable ? '<button class="atlas-ap-chip" onclick="deleteWebLocalMedia(\'' + escapeHtmlAtlas(it.id) + '\')" title="Sil">✕</button>' : '';
+          return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);">'
+            + '<button class="atlas-ap-chip active" onclick="playMediaRadioItem(decodeURIComponent(\'' + safeName + '\'), decodeURIComponent(\'' + safeUrl + '\'), \'' + (it.kind === 'video' ? 'video' : 'audio') + '\')">▶</button>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + icon + ' ' + escapeHtmlAtlas(it.name) + '</div>'
+            + '<div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);">' + escapeHtmlAtlas(it.folder || 'Local') + ' · ' + formatBytesAtlas(it.size_bytes) + '</div>'
+            + '</div>'
+            + '<a class="atlas-ap-chip" href="' + escapeHtmlAtlas(it.url || ('/media/file/' + it.id)) + '" download style="text-decoration:none;">⬇</a>'
+            + delBtn
+            + '</div>';
+        }).join('');
+      } catch (e) {
+        listEl.innerHTML = '<div style="color:#f87171;font-size:12px;">Failed to load local media.</div>';
+      }
+    }
+
+    async function uploadWebMediaFiles(input) {
+      if (!input || !input.files || !input.files.length) return;
+      var files = Array.prototype.slice.call(input.files);
+      for (var i = 0; i < files.length; i++) {
+        var fd = new FormData();
+        fd.append('file', files[i]);
+        var headers = {};
+        if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+        if (atlasAdminToken) headers['X-Atlas-Token'] = atlasAdminToken;
+        await fetch('/api/media/upload', { method: 'POST', headers: headers, body: fd });
+      }
+      input.value = '';
+      loadWebLocalMedia();
+    }
+
+    async function deleteWebLocalMedia(id) {
+      var res = await fetch('/api/media/' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      if (res.ok) loadWebLocalMedia();
+    }
+
     // Initial load sequence
     (async () => {
+      updateAtlasAdminTokenUI();
       await loadServerStatus();
       await checkAuthMe();
       await loadLibrary();

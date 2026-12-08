@@ -7,7 +7,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -35,6 +38,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,13 +48,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
@@ -56,14 +65,19 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -118,22 +132,43 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.BuildConfig
 import app.atlas.server.R
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.EPGStatus
+import app.atlas.server.data.LogFilterCategory
 import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerPhase
+import app.atlas.server.data.CrashRecoveryStats
+import app.atlas.server.data.DeviceHealthState
+import app.atlas.server.data.GuardPauseReason
+import app.atlas.server.data.LocalMediaItem
+import app.atlas.server.data.MAX_TEMP_OPTIONS
+import app.atlas.server.data.MIN_BATTERY_OPTIONS
+import app.atlas.server.data.RadioStationItem
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.ThermalLevel
+import app.atlas.server.data.TlsCertInfo
+import app.atlas.server.data.attachAndroidSettingsToBackup
+import app.atlas.server.data.extractAndroidSettingsFromBackup
+import app.atlas.server.data.filterServerLogLines
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
+import app.atlas.server.data.isValidAdminToken
 import app.atlas.server.data.isValidLanCredentials
 import app.atlas.server.data.parsePort
+import app.atlas.server.data.sanitizeMdnsServiceName
+import app.atlas.server.data.toggleAllowlistPreset
+import app.atlas.server.data.validateIpAllowlist
 import app.atlas.server.service.AtlasServerService
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
 import app.atlas.server.ui.components.CompactTabButton
+import app.atlas.server.ui.components.QrCodeDialog
 import app.atlas.server.ui.components.SelectableChip
 import app.atlas.server.ui.components.ServerCard
 import app.atlas.server.ui.components.SettingToggleRow
@@ -148,6 +183,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class ServerTab {
     STATUS,
@@ -164,12 +202,19 @@ private data class EndpointItem(
     val shareable: Boolean = false
 )
 
+private enum class StreamsSubTab {
+    LIVE_TV,
+    MEDIA_RADIO
+}
+
 private val SERVER_ENDPOINTS = listOf(
     EndpointItem(R.string.ep_server_url, R.string.ep_server_desc, "", shareable = true),
     EndpointItem(R.string.ep_web_ui, R.string.ep_web_desc, "/", openable = true),
     EndpointItem(R.string.ep_webdav, R.string.ep_webdav_desc, "/dav/"),
     EndpointItem(R.string.ep_playlist, R.string.ep_playlist_desc, "/playlist.m3u"),
     EndpointItem(R.string.ep_live_playlist, R.string.ep_live_desc, "/live.m3u"),
+    EndpointItem(R.string.ep_media_playlist, R.string.ep_media_desc, "/media.m3u"),
+    EndpointItem(R.string.ep_radio_playlist, R.string.ep_radio_desc, "/radio.m3u"),
     EndpointItem(R.string.ep_epg, R.string.ep_epg_desc, "/guide.xml.gz"),
     EndpointItem(R.string.ep_health, R.string.ep_health_desc, "/health", openable = true)
 )
@@ -185,9 +230,12 @@ fun AtlasServerScreen() {
     val isTv = remember { isTvDevice(context) }
 
     val settings by app.settings.settingsFlow.collectAsState(initial = ServerSettings())
+    val recoveryStats by app.settings.recoveryStatsFlow.collectAsState(initial = CrashRecoveryStats())
     val status by AtlasServerService.state.collectAsState()
+    val deviceHealth by AtlasServerService.deviceHealth.collectAsState()
 
     var activeTab by remember { mutableStateOf(ServerTab.STATUS) }
+    var streamsSubTab by remember { mutableStateOf(StreamsSubTab.LIVE_TV) }
     var health by remember { mutableStateOf<ServerHealth?>(null) }
     var refreshingHealth by remember { mutableStateOf(false) }
     var uptimeSeconds by remember { mutableLongStateOf(0L) }
@@ -197,12 +245,243 @@ fun AtlasServerScreen() {
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var catalogStats by remember { mutableStateOf<CatalogStats?>(null) }
     var streamHealth by remember { mutableStateOf<StreamHealthSummary?>(null) }
+    var epgStatus by remember { mutableStateOf<EPGStatus?>(null) }
+    var schedulerStatus by remember { mutableStateOf<SchedulerStatus?>(null) }
+    var prefsSummary by remember { mutableStateOf<ChannelPrefsSummary?>(null) }
+    var localMediaItems by remember { mutableStateOf<List<LocalMediaItem>>(emptyList()) }
+    var radioStations by remember { mutableStateOf<List<RadioStationItem>>(emptyList()) }
+    var importingMedia by remember { mutableStateOf(false) }
+    var tlsCertInfo by remember { mutableStateOf(TlsCertInfo()) }
+    var tlsBusy by remember { mutableStateOf(false) }
+    var pendingTlsCertPem by remember { mutableStateOf<String?>(null) }
     var reloadingStreams by remember { mutableStateOf(false) }
+    var refreshingEpg by remember { mutableStateOf(false) }
+    var qrTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var includeCredsInBackup by remember { mutableStateOf(false) }
+    var pendingExportLogs by remember { mutableStateOf("") }
+
+    LaunchedEffect(settings.themeMode, settings.colorPalette) {
+        AtlasServerService.syncUiPrefs(
+            themeMode = settings.themeMode,
+            colorPalette = settings.colorPalette,
+            language = Locale.getDefault().language
+        )
+    }
 
     fun showMessage(message: String) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val exportLogsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val payload = pendingExportLogs
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                showMessage(context.getString(R.string.logs_exported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.logs_export_failed, e.message ?: "error"))
+            }
+        }
+    }
+
+    val importMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            importingMedia = true
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    var count = 0
+                    for (uri in uris) {
+                        val name = resolveSafDisplayName(context, uri)
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            AtlasServerService.importLocalMediaStream(context, name, input)
+                            count++
+                        }
+                    }
+                    count
+                }
+                localMediaItems = withContext(Dispatchers.IO) { AtlasServerService.listLocalMedia(context) }
+                showMessage(context.getString(R.string.media_imported_count, imported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.media_import_failed, e.message ?: "error"))
+            } finally {
+                importingMedia = false
+            }
+        }
+    }
+
+    val exportTlsCertLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-x509-ca-cert")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val pem = AtlasServerService.getTlsCertPem(context)
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(pem.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                showMessage(context.getString(R.string.settings_tls_exported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_tls_failed, e.message ?: "error"))
+            }
+        }
+    }
+
+    val importTlsKeyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { keyUri ->
+        val certPem = pendingTlsCertPem
+        pendingTlsCertPem = null
+        if (keyUri == null || certPem.isNullOrBlank()) return@rememberLauncherForActivityResult
+        scope.launch {
+            tlsBusy = true
+            try {
+                val keyPem = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(keyUri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to read key file")
+                }
+                val info = withContext(Dispatchers.IO) {
+                    AtlasServerService.importTlsCert(context, certPem, keyPem)
+                }
+                tlsCertInfo = info
+                if (status.isRunning && settings.tlsEnabled) {
+                    AtlasServerService.restart(context)
+                }
+                showMessage(context.getString(R.string.settings_tls_imported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_tls_failed, e.message ?: "error"))
+            } finally {
+                tlsBusy = false
+            }
+        }
+    }
+
+    val importTlsCertLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { certUri ->
+        if (certUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val certPem = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(certUri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to read certificate file")
+                }
+                pendingTlsCertPem = certPem
+                showMessage(context.getString(R.string.settings_tls_pick_key))
+                importTlsKeyLauncher.launch(arrayOf("*/*"))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_tls_failed, e.message ?: "error"))
+            }
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            try {
+                val currentSettings = app.settings.settingsFlow.first()
+                withContext(Dispatchers.IO) {
+                    AtlasServerService.syncExtraSources(context, currentSettings.toExtraSourcesConfig())
+                    val goJson = AtlasServerService.exportBackupJson(context)
+                    val merged = attachAndroidSettingsToBackup(
+                        goBundleJson = goJson,
+                        androidSettings = currentSettings.toBackupSettings(includeCredsInBackup)
+                    )
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(merged.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                showMessage(context.getString(R.string.settings_backup_exported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_backup_failed, e.message ?: "error"))
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 18 * 1024 * 1024) error("Backup file exceeds 18 MB limit")
+                            out.write(buf, 0, n)
+                        }
+                        out.toString("UTF-8")
+                    } ?: error("Unable to read backup file")
+                }
+                val summary = withContext(Dispatchers.IO) {
+                    AtlasServerService.importBackupJson(context, raw)
+                }
+                val androidCfg = extractAndroidSettingsFromBackup(raw)
+                if (androidCfg != null) {
+                    app.settings.applyAndroidBackupSettings(androidCfg)
+                }
+                val restoredExtra = withContext(Dispatchers.IO) {
+                    AtlasServerService.getExtraSourcesConfig(context)
+                }
+                if (restoredExtra != null) {
+                    app.settings.replaceExtraSourcesConfig(restoredExtra)
+                }
+                val reloaded = withContext(Dispatchers.IO) {
+                    AtlasServerService.reloadLiveCatalog(context)
+                }
+                if (reloaded != null) {
+                    catalogStats = reloaded
+                }
+                prefsSummary = withContext(Dispatchers.IO) {
+                    AtlasServerService.getChannelPrefsSummary(context)
+                }
+                schedulerStatus = withContext(Dispatchers.IO) {
+                    AtlasServerService.getSchedulerStatus()
+                }
+                if (androidCfg != null && status.isRunning) {
+                    AtlasServerService.restart(context)
+                }
+                showMessage(
+                    context.getString(
+                        R.string.settings_backup_restored,
+                        summary.builtinsEnabled,
+                        summary.customSources,
+                        summary.m3uFilesRestored,
+                        summary.channelPrefsCount
+                    )
+                )
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_backup_failed, e.message ?: "error"))
+            } finally {
+                backupBusy = false
+            }
         }
     }
 
@@ -227,13 +506,20 @@ fun AtlasServerScreen() {
     }
 
     suspend fun refreshHealthNow() {
+        AtlasServerService.publishDeviceHealth(context, recoveryStats)
         if (!status.isRunning) {
             health = null
             refreshAddresses(emptyList())
             return
         }
         refreshingHealth = true
-        val fetched = runCatching { app.healthClient.fetchLocalHealth(status.port) }.getOrNull()
+        val fetched = runCatching {
+            app.healthClient.fetchLocalHealth(
+                port = status.port,
+                useHttps = status.tlsActive,
+                certFile = if (status.tlsActive) AtlasServerService.tlsCertFile(context) else null
+            )
+        }.getOrNull()
         if (fetched != null) {
             health = fetched
             refreshAddresses(fetched.lan?.allIps.orEmpty())
@@ -243,11 +529,33 @@ fun AtlasServerScreen() {
         refreshingHealth = false
     }
 
+    suspend fun refreshMediaAndRadioNow() {
+        withContext(Dispatchers.IO) {
+            AtlasServerService.setExtraMediaDir(settings.extraMediaDir)
+            localMediaItems = AtlasServerService.listLocalMedia(context)
+            radioStations = AtlasServerService.listRadioStations(context)
+        }
+    }
+
+    LaunchedEffect(activeTab, streamsSubTab, status.phase, settings.tlsEnabled, settings.extraMediaDir) {
+        if (activeTab == ServerTab.SETTINGS || status.tlsActive) {
+            tlsCertInfo = withContext(Dispatchers.IO) { AtlasServerService.getTlsCertInfo(context) }
+        }
+        if (activeTab == ServerTab.STREAMS && streamsSubTab == StreamsSubTab.MEDIA_RADIO) {
+            refreshMediaAndRadioNow()
+        }
+    }
+
+    LaunchedEffect(recoveryStats, status.phase, status.guardPauseReason) {
+        AtlasServerService.publishDeviceHealth(context, recoveryStats)
+    }
+
     // Re-check battery optimization status & network interfaces whenever returning to foreground.
     DisposableEffect(lifecycleOwner, status.phase, status.host, status.port, settings.port, settings.bindLan) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 batteryUnrestricted = isIgnoringBatteryOptimizations(context)
+                AtlasServerService.publishDeviceHealth(context, recoveryStats)
                 refreshAddresses()
             }
         }
@@ -317,6 +625,15 @@ fun AtlasServerScreen() {
         }
         streamHealth = withContext(Dispatchers.IO) {
             AtlasServerService.getStreamHealthSummary()
+        }
+        epgStatus = withContext(Dispatchers.IO) {
+            AtlasServerService.getEpgStatus()
+        }
+        schedulerStatus = withContext(Dispatchers.IO) {
+            AtlasServerService.getSchedulerStatus()
+        }
+        prefsSummary = withContext(Dispatchers.IO) {
+            AtlasServerService.getChannelPrefsSummary(context)
         }
         val latest = withContext(Dispatchers.IO) {
             AtlasServerService.getExtraSourcesStats()
@@ -427,11 +744,17 @@ fun AtlasServerScreen() {
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val activePreviewAddr = addresses.firstOrNull { it.ip == selectedIp } ?: addresses.firstOrNull()
+                val effectiveHttps = if (status.isRunning || status.isBusy) status.tlsActive else settings.tlsEnabled
+                val activePreviewBaseUrl = activePreviewAddr?.urlFor(effectiveHttps)
+                    ?: "${if (effectiveHttps) "https" else "http"}://127.0.0.1:${settings.port}"
+
                 when (activeTab) {
                     ServerTab.STATUS -> StatusTabContent(
                         status = status,
                         settings = settings,
                         health = health,
+                        deviceHealth = deviceHealth,
                         refreshingHealth = refreshingHealth,
                         uptimeSeconds = uptimeSeconds,
                         addresses = addresses,
@@ -443,6 +766,7 @@ fun AtlasServerScreen() {
                         onRestart = { AtlasServerService.restart(context) },
                         onRefresh = { scope.launch { refreshHealthNow() } },
                         onCopy = { label, url -> copyToClipboard(label, url) },
+                        onShowQr = { label, desc, url -> qrTarget = Triple(label, desc, url) },
                         onShare = { url -> shareServerUrl(context, url) },
                         onOpenBrowser = { url ->
                             val opened = openInBrowser(context, url)
@@ -451,14 +775,46 @@ fun AtlasServerScreen() {
                             }
                         },
                         onGoToAuthSettings = { activeTab = ServerTab.SETTINGS },
-                        onGoToStreams = { activeTab = ServerTab.STREAMS }
+                        onGoToStreams = {
+                            streamsSubTab = StreamsSubTab.LIVE_TV
+                            activeTab = ServerTab.STREAMS
+                        },
+                        onGoToMedia = {
+                            streamsSubTab = StreamsSubTab.MEDIA_RADIO
+                            activeTab = ServerTab.STREAMS
+                        }
                     )
 
-                    ServerTab.STREAMS -> StreamsTabContent(
+                    ServerTab.STREAMS -> Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                        ) {
+                            SelectableChip(
+                                label = stringResource(R.string.streams_sub_live),
+                                icon = Icons.Rounded.LiveTv,
+                                selected = streamsSubTab == StreamsSubTab.LIVE_TV,
+                                onClick = { streamsSubTab = StreamsSubTab.LIVE_TV }
+                            )
+                            SelectableChip(
+                                label = stringResource(R.string.streams_sub_media),
+                                icon = Icons.Rounded.LibraryMusic,
+                                selected = streamsSubTab == StreamsSubTab.MEDIA_RADIO,
+                                onClick = { streamsSubTab = StreamsSubTab.MEDIA_RADIO }
+                            )
+                        }
+                        if (streamsSubTab == StreamsSubTab.LIVE_TV) {
+                            StreamsTabContent(
                         settings = settings,
                         catalogStats = catalogStats,
                         healthSummary = streamHealth,
+                        epgStatus = epgStatus,
+                        schedulerStatus = schedulerStatus,
+                        prefsSummary = prefsSummary,
                         reloading = reloadingStreams,
+                        refreshingEpg = refreshingEpg,
                         onRefreshCatalog = { syncAndReloadStreams(showRefreshedToast = true) },
                         onStartHealthCheck = {
                             scope.launch {
@@ -474,6 +830,30 @@ fun AtlasServerScreen() {
                                             AtlasServerService.getStreamHealthSummary()
                                         }
                                     }
+                                }
+                            }
+                        },
+                        onRefreshEpg = {
+                            scope.launch {
+                                refreshingEpg = true
+                                try {
+                                    val latestCfg = app.settings.settingsFlow.first().toExtraSourcesConfig()
+                                    val updated = withContext(Dispatchers.IO) {
+                                        AtlasServerService.syncExtraSources(context, latestCfg)
+                                        AtlasServerService.refreshEpg(context)
+                                    }
+                                    if (updated != null) {
+                                        epgStatus = updated
+                                        showMessage(
+                                            context.getString(
+                                                R.string.streams_epg_refreshed,
+                                                updated.channelsMatched,
+                                                updated.totalProgrammes
+                                            )
+                                        )
+                                    }
+                                } finally {
+                                    refreshingEpg = false
                                 }
                             }
                         },
@@ -518,14 +898,169 @@ fun AtlasServerScreen() {
                                 )
                             }
                         },
+                        onSelectAutoRefreshHours = { hours ->
+                            scope.launch {
+                                val cfg = app.settings.updateAutoRefreshHours(hours)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                schedulerStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getSchedulerStatus()
+                                }
+                            }
+                        },
+                        onToggleAutoHealthCheck = { enabled ->
+                            scope.launch {
+                                val cfg = app.settings.updateAutoHealthCheck(enabled)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                schedulerStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getSchedulerStatus()
+                                }
+                            }
+                        },
+                        onToggleEpgRegion = { code ->
+                            scope.launch {
+                                val cfg = app.settings.toggleEpgRegion(code)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                            }
+                        },
+                        onAddCustomEpgUrl = { url ->
+                            scope.launch {
+                                val cfg = app.settings.addCustomEpgUrl(url)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                                showMessage(context.getString(R.string.streams_epg_added))
+                            }
+                        },
+                        onRemoveCustomEpgUrl = { url ->
+                            scope.launch {
+                                val cfg = app.settings.removeCustomEpgUrl(url)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                                showMessage(context.getString(R.string.streams_epg_removed))
+                            }
+                        },
                         onNotify = ::showMessage
-                    )
+                            )
+                        } else {
+                            MediaRadioTabContent(
+                                activeBaseUrl = activePreviewBaseUrl,
+                                extraMediaDir = settings.extraMediaDir,
+                                localMedia = localMediaItems,
+                                radioStations = radioStations,
+                                importingMedia = importingMedia,
+                                onRefresh = { scope.launch { refreshMediaAndRadioNow() } },
+                                onImportMediaFiles = {
+                                    importMediaLauncher.launch(arrayOf("audio/*", "video/*", "*/*"))
+                                },
+                                onDeleteLocalMedia = { item ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.deleteLocalMedia(context, item.id)
+                                            }
+                                            localMediaItems = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listLocalMedia(context)
+                                            }
+                                            showMessage(context.getString(R.string.media_deleted, item.name))
+                                        } catch (e: Exception) {
+                                            showMessage(context.getString(R.string.media_import_failed, e.message ?: "error"))
+                                        }
+                                    }
+                                },
+                                onSaveExtraMediaDir = { dir ->
+                                    scope.launch {
+                                        app.settings.updateExtraMediaDir(dir)
+                                        withContext(Dispatchers.IO) {
+                                            AtlasServerService.setExtraMediaDir(dir)
+                                            localMediaItems = AtlasServerService.listLocalMedia(context)
+                                        }
+                                        showMessage(context.getString(R.string.media_extra_dir_saved))
+                                    }
+                                },
+                                onAddRadioStation = { name, url, genre, country ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.addRadioStation(context, name, url, genre, country)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                            showMessage(context.getString(R.string.radio_added, name))
+                                        } catch (e: Exception) {
+                                            showMessage(context.getString(R.string.radio_action_failed, e.message ?: "error"))
+                                        }
+                                    }
+                                },
+                                onToggleRadioStation = { id, enabled ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.setRadioStationEnabled(context, id, enabled)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                        } catch (e: Exception) {
+                                            showMessage(context.getString(R.string.radio_action_failed, e.message ?: "error"))
+                                        }
+                                    }
+                                },
+                                onDeleteRadioStation = { st ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.deleteRadioStation(context, st.id)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                            showMessage(context.getString(R.string.radio_deleted, st.name))
+                                        } catch (e: Exception) {
+                                            showMessage(context.getString(R.string.radio_action_failed, e.message ?: "error"))
+                                        }
+                                    }
+                                },
+                                onCopy = { label, value -> copyToClipboard(label, value) },
+                                onShowQr = { title, desc, url -> qrTarget = Triple(title, desc, url) }
+                            )
+                        }
+                    }
 
                     ServerTab.SETTINGS -> SettingsTabContent(
                         settings = settings,
                         status = status,
+                        deviceHealth = deviceHealth,
+                        tlsCertInfo = tlsCertInfo,
+                        tlsBusy = tlsBusy,
                         batteryUnrestricted = batteryUnrestricted,
                         dataDir = context.filesDir.absolutePath,
+                        backupBusy = backupBusy,
+                        includeCredsInBackup = includeCredsInBackup,
+                        onToggleIncludeCredsInBackup = { includeCredsInBackup = it },
+                        onExportBackup = {
+                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                            exportBackupLauncher.launch("atlas-server-backup-$stamp.json")
+                        },
+                        onRestoreBackup = {
+                            restoreBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
                         onSaveNetwork = { bindLan, port ->
                             scope.launch {
                                 app.settings.updateNetwork(bindLan, port)
@@ -560,6 +1095,107 @@ fun AtlasServerScreen() {
                                 showMessage(context.getString(R.string.settings_auth_saved))
                             }
                         },
+                        onToggleAuthRateLimit = { enabled ->
+                            scope.launch {
+                                app.settings.updateAuthRateLimit(enabled)
+                                if (status.isRunning && settings.bindLan && settings.effectiveAuthActive) {
+                                    AtlasServerService.restart(context)
+                                }
+                            }
+                        },
+                        onSaveAllowlist = { allowlist ->
+                            scope.launch {
+                                app.settings.updateLanIpAllowlist(allowlist)
+                                if (status.isRunning && settings.bindLan) {
+                                    AtlasServerService.restart(context)
+                                }
+                                showMessage(context.getString(R.string.settings_allowlist_saved))
+                            }
+                        },
+                        onToggleAdminToken = { enabled ->
+                            if (enabled && !settings.hasValidAdminToken) {
+                                showMessage(context.getString(R.string.settings_admin_token_need_value))
+                            } else {
+                                scope.launch {
+                                    app.settings.updateAdminTokenEnabled(enabled)
+                                    if (status.isRunning && settings.bindLan) {
+                                        AtlasServerService.restart(context)
+                                    }
+                                }
+                            }
+                        },
+                        onSaveAdminToken = { token, autoEnable ->
+                            scope.launch {
+                                val nextEnabled = if (autoEnable) true else settings.adminTokenEnabled
+                                app.settings.updateAdminToken(nextEnabled, token)
+                                if (status.isRunning && settings.bindLan) {
+                                    AtlasServerService.restart(context)
+                                }
+                                showMessage(context.getString(R.string.settings_admin_token_saved))
+                            }
+                        },
+                        onSaveMdns = { enabled, name ->
+                            scope.launch {
+                                app.settings.updateMdns(enabled, name)
+                                if (status.isRunning && settings.bindLan) {
+                                    AtlasServerService.start(context)
+                                }
+                                showMessage(context.getString(R.string.settings_mdns_saved))
+                            }
+                        },
+                        onToggleTls = { enabled ->
+                            scope.launch {
+                                app.settings.updateTlsEnabled(enabled)
+                                if (status.isRunning) {
+                                    AtlasServerService.restart(context)
+                                }
+                                delay(400L)
+                                tlsCertInfo = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getTlsCertInfo(context)
+                                }
+                            }
+                        },
+                        onRegenerateTlsCert = {
+                            scope.launch {
+                                tlsBusy = true
+                                try {
+                                    val extraIps = addresses
+                                        .map { it.ip }
+                                        .filter { it != "127.0.0.1" }
+                                        .joinToString(",")
+                                    tlsCertInfo = withContext(Dispatchers.IO) {
+                                        AtlasServerService.regenerateTlsCert(context, extraIps)
+                                    }
+                                    if (status.isRunning && settings.tlsEnabled) {
+                                        AtlasServerService.restart(context)
+                                    }
+                                    showMessage(context.getString(R.string.settings_tls_regenerated))
+                                } catch (e: Exception) {
+                                    showMessage(context.getString(R.string.settings_tls_failed, e.message ?: "error"))
+                                } finally {
+                                    tlsBusy = false
+                                }
+                            }
+                        },
+                        onExportTlsCert = {
+                            exportTlsCertLauncher.launch("atlas-server.crt")
+                        },
+                        onImportTlsCert = {
+                            importTlsCertLauncher.launch(arrayOf("*/*"))
+                        },
+                        onUpdateThermalGuard = { enabled, maxTemp ->
+                            scope.launch { app.settings.updateThermalGuard(enabled, maxTemp) }
+                        },
+                        onUpdateLowBatteryGuard = { enabled, minBatt ->
+                            scope.launch { app.settings.updateLowBatteryGuard(enabled, minBatt) }
+                        },
+                        onResetRecoveryStats = {
+                            scope.launch {
+                                val cleared = app.settings.resetRecoveryStats()
+                                AtlasServerService.publishDeviceHealth(context, cleared)
+                                showMessage(context.getString(R.string.settings_recovery_reset_done))
+                            }
+                        },
                         onToggleAutoStart = { enabled ->
                             scope.launch { app.settings.updateAutoStartOnLaunch(enabled) }
                         },
@@ -592,13 +1228,20 @@ fun AtlasServerScreen() {
 
                     ServerTab.LOGS -> LogsTabContent(
                         logsText = logsText,
-                        onCopyLogs = {
-                            if (logsText.isNotBlank()) {
+                        onCopyLogs = { textToCopy ->
+                            if (textToCopy.isNotBlank()) {
                                 copyToClipboard(
                                     label = "Atlas Server Logs",
-                                    text = logsText,
+                                    text = textToCopy,
                                     feedback = context.getString(R.string.logs_copied)
                                 )
+                            }
+                        },
+                        onExportLogs = { textToExport ->
+                            if (textToExport.isNotBlank()) {
+                                pendingExportLogs = textToExport
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                exportLogsLauncher.launch("atlas-server-logs-$stamp.log")
                             }
                         },
                         onClearLogs = {
@@ -611,6 +1254,16 @@ fun AtlasServerScreen() {
             }
         }
     }
+
+    qrTarget?.let { (label, desc, url) ->
+        QrCodeDialog(
+            title = label,
+            subtitle = desc,
+            url = url,
+            onCopy = { copyToClipboard(label, url) },
+            onDismiss = { qrTarget = null }
+        )
+    }
 }
 
 @Composable
@@ -622,6 +1275,7 @@ private fun TopHeaderBar(
     val colors = AtlasThemeTokens.colors
     val (pillLabel, pillColor) = when (status.phase) {
         ServerPhase.RUNNING -> stringResource(R.string.status_online) to colors.success
+        ServerPhase.PAUSED -> stringResource(R.string.status_paused) to colors.gold
         ServerPhase.STARTING -> stringResource(R.string.status_starting) to colors.gold
         ServerPhase.STOPPING -> stringResource(R.string.status_stopping) to colors.gold
         ServerPhase.ERROR -> stringResource(R.string.status_error) to colors.error
@@ -740,6 +1394,7 @@ private fun StatusTabContent(
     status: ServerStatus,
     settings: ServerSettings,
     health: ServerHealth?,
+    deviceHealth: DeviceHealthState,
     refreshingHealth: Boolean,
     uptimeSeconds: Long,
     addresses: List<NetworkAddress>,
@@ -751,10 +1406,12 @@ private fun StatusTabContent(
     onRestart: () -> Unit,
     onRefresh: () -> Unit,
     onCopy: (String, String) -> Unit,
+    onShowQr: (String, String, String) -> Unit,
     onShare: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
     onGoToAuthSettings: () -> Unit,
-    onGoToStreams: () -> Unit
+    onGoToStreams: () -> Unit,
+    onGoToMedia: () -> Unit
 ) {
     val colors = AtlasThemeTokens.colors
     val pulseTransition = rememberInfiniteTransition(label = "onlinePulse")
@@ -768,19 +1425,22 @@ private fun StatusTabContent(
         label = "pulseAlpha"
     )
 
+    val useHttps = if (status.isRunning || status.isBusy) status.tlsActive else settings.tlsEnabled
     val activeAddr = addresses.firstOrNull { it.ip == selectedIp } ?: addresses.firstOrNull()
-    val activeBaseUrl = activeAddr?.url ?: "http://127.0.0.1:${settings.port}"
+    val activeBaseUrl = activeAddr?.urlFor(useHttps)
+        ?: "${if (useHttps) "https" else "http"}://127.0.0.1:${settings.port}"
     val displayHost = if (status.isRunning || status.isBusy) status.host else settings.bindHost
     val displayPort = if (status.isRunning || status.isBusy) status.port else settings.port
 
     val indicatorColor = when (status.phase) {
         ServerPhase.RUNNING -> colors.success
-        ServerPhase.STARTING, ServerPhase.STOPPING -> colors.gold
+        ServerPhase.PAUSED, ServerPhase.STARTING, ServerPhase.STOPPING -> colors.gold
         ServerPhase.ERROR -> colors.error
         ServerPhase.STOPPED -> colors.textSecondary
     }
     val heroTitle = when (status.phase) {
         ServerPhase.RUNNING -> stringResource(R.string.hero_running)
+        ServerPhase.PAUSED -> stringResource(R.string.hero_paused)
         ServerPhase.STARTING -> stringResource(R.string.hero_starting)
         ServerPhase.STOPPING -> stringResource(R.string.hero_stopping)
         ServerPhase.ERROR -> stringResource(R.string.hero_error)
@@ -893,6 +1553,66 @@ private fun StatusTabContent(
                             icon = Icons.Rounded.Shield
                         )
                     }
+                    if (status.tlsActive) {
+                        StatusBadge(
+                            label = stringResource(R.string.badge_https),
+                            tint = colors.success,
+                            icon = Icons.Rounded.Lock
+                        )
+                    }
+                    if (status.adminTokenActive) {
+                        StatusBadge(
+                            label = stringResource(R.string.badge_admin_token),
+                            tint = colors.sky,
+                            icon = Icons.Rounded.VpnKey
+                        )
+                    }
+                    if (status.mdnsRegisteredName.isNotBlank()) {
+                        StatusBadge(
+                            label = stringResource(R.string.badge_mdns, status.mdnsRegisteredName),
+                            tint = colors.textSecondary,
+                            icon = Icons.Rounded.Router
+                        )
+                    }
+                }
+            }
+
+            if (status.isPaused && status.guardPauseReason != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = AtlasShapes.Control,
+                    color = colors.gold.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colors.gold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (status.guardPauseReason == GuardPauseReason.OVERHEAT) {
+                                Icons.Rounded.Thermostat
+                            } else {
+                                Icons.Rounded.BatteryChargingFull
+                            },
+                            contentDescription = null,
+                            tint = colors.gold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (status.guardPauseReason == GuardPauseReason.OVERHEAT) {
+                                    R.string.guard_banner_thermal
+                                } else {
+                                    R.string.guard_banner_battery
+                                }
+                            ),
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
                 }
             }
 
@@ -947,6 +1667,23 @@ private fun StatusTabContent(
                         enabled = !status.isBusy,
                         onClick = onRestart,
                         modifier = Modifier.weight(1f)
+                    )
+                } else if (status.isPaused) {
+                    ActionPillButton(
+                        text = stringResource(R.string.action_resume_now),
+                        icon = Icons.Rounded.PlayArrow,
+                        variant = ButtonVariant.PRIMARY,
+                        enabled = !status.isBusy,
+                        onClick = onStart,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    ActionPillButton(
+                        text = stringResource(R.string.action_stop),
+                        icon = Icons.Rounded.Stop,
+                        variant = ButtonVariant.DANGER,
+                        enabled = !status.isBusy,
+                        onClick = onStop,
+                        modifier = Modifier.weight(0.8f)
                     )
                 } else {
                     ActionPillButton(
@@ -1075,6 +1812,101 @@ private fun StatusTabContent(
                     }
                 }
             }
+
+            if (status.isRunning && health != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = AtlasShapes.Control,
+                    color = colors.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(AtlasShapes.Control)
+                        .clickable(onClick = onGoToMedia)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryMusic,
+                            contentDescription = null,
+                            tint = colors.sky,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.stats_media_radio_summary,
+                                health.localMediaCount,
+                                health.radioStationsCount
+                            ),
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = stringResource(R.string.stats_open_media),
+                            color = colors.sky,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // Compact device health & crash recovery chips
+            val showTemp = deviceHealth.batteryTempC > 0f
+            val showBatt = deviceHealth.hasBattery && deviceHealth.batteryPercent >= 0
+            if (showBatt || showTemp || deviceHealth.recovery.crashRecoveryCount > 0) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (showBatt) {
+                        StatusBadge(
+                            label = stringResource(
+                                if (deviceHealth.isCharging) R.string.health_chip_charging else R.string.health_chip_battery,
+                                deviceHealth.batteryPercent
+                            ),
+                            tint = when {
+                                deviceHealth.isCharging -> colors.success
+                                deviceHealth.batteryPercent <= settings.minBatteryPercent -> colors.error
+                                else -> colors.textSecondary
+                            },
+                            icon = Icons.Rounded.BatteryChargingFull
+                        )
+                    } else if (deviceHealth.isCharging) {
+                        StatusBadge(
+                            label = stringResource(R.string.health_chip_ac),
+                            tint = colors.success,
+                            icon = Icons.Rounded.BatteryChargingFull
+                        )
+                    }
+                    if (showTemp) {
+                        StatusBadge(
+                            label = stringResource(R.string.health_chip_temp, deviceHealth.batteryTempC),
+                            tint = when {
+                                deviceHealth.thermalLevel.severity >= ThermalLevel.SEVERE.severity -> colors.error
+                                deviceHealth.thermalLevel == ThermalLevel.MODERATE -> colors.gold
+                                else -> colors.textSecondary
+                            },
+                            icon = Icons.Rounded.Thermostat
+                        )
+                    }
+                    if (deviceHealth.recovery.crashRecoveryCount > 0) {
+                        StatusBadge(
+                            label = stringResource(R.string.health_chip_recoveries, deviceHealth.recovery.crashRecoveryCount),
+                            tint = colors.gold,
+                            icon = Icons.Rounded.RestartAlt
+                        )
+                    }
+                }
+            }
         }
 
         // 3. Addresses & Endpoints Card
@@ -1195,6 +2027,13 @@ private fun StatusTabContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val descText = stringResource(item.descRes)
+                        SmallIconButton(
+                            icon = Icons.Rounded.QrCode2,
+                            contentDescription = stringResource(R.string.action_show_qr),
+                            onClick = { onShowQr(title, descText, fullUrl) },
+                            size = 34.dp
+                        )
                         if (item.shareable && !isTv) {
                             SmallIconButton(
                                 icon = Icons.Rounded.Share,
@@ -1266,11 +2105,31 @@ private fun StatTile(
 private fun SettingsTabContent(
     settings: ServerSettings,
     status: ServerStatus,
+    deviceHealth: DeviceHealthState,
+    tlsCertInfo: TlsCertInfo,
+    tlsBusy: Boolean,
     batteryUnrestricted: Boolean,
     dataDir: String,
+    backupBusy: Boolean,
+    includeCredsInBackup: Boolean,
+    onToggleIncludeCredsInBackup: (Boolean) -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onSaveNetwork: (Boolean, Int) -> Unit,
     onToggleAuth: (Boolean) -> Unit,
     onSaveCredentials: (String, String, Boolean) -> Unit,
+    onToggleAuthRateLimit: (Boolean) -> Unit,
+    onSaveAllowlist: (String) -> Unit,
+    onToggleAdminToken: (Boolean) -> Unit,
+    onSaveAdminToken: (String, Boolean) -> Unit,
+    onSaveMdns: (Boolean, String) -> Unit,
+    onToggleTls: (Boolean) -> Unit,
+    onRegenerateTlsCert: () -> Unit,
+    onExportTlsCert: () -> Unit,
+    onImportTlsCert: () -> Unit,
+    onUpdateThermalGuard: (Boolean, Int) -> Unit,
+    onUpdateLowBatteryGuard: (Boolean, Int) -> Unit,
+    onResetRecoveryStats: () -> Unit,
     onToggleAutoStart: (Boolean) -> Unit,
     onToggleBoot: (Boolean) -> Unit,
     onToggleKeepAwake: (Boolean) -> Unit,
@@ -1288,6 +2147,18 @@ private fun SettingsTabContent(
     var usernameInput by remember(settings.lanUsername) { mutableStateOf(settings.lanUsername) }
     var passwordInput by remember(settings.lanPassword) { mutableStateOf(settings.lanPassword) }
     var showPassword by remember { mutableStateOf(false) }
+    var allowlistInput by remember(settings.lanIpAllowlist) { mutableStateOf(settings.lanIpAllowlist) }
+    var adminTokenInput by remember(settings.adminToken) { mutableStateOf(settings.adminToken) }
+    var showAdminToken by remember { mutableStateOf(false) }
+    var mdnsEnabledDraft by remember(settings.mdnsEnabled) { mutableStateOf(settings.mdnsEnabled) }
+    var mdnsNameInput by remember(settings.mdnsServiceName) { mutableStateOf(settings.mdnsServiceName) }
+
+    val badAllowlistToken = remember(allowlistInput) { validateIpAllowlist(allowlistInput) }
+    val allowlistDirty = allowlistInput.trim() != settings.lanIpAllowlist.trim()
+    val adminTokenValid = isValidAdminToken(adminTokenInput)
+    val adminTokenDirty = adminTokenInput.trim() != settings.adminToken.trim()
+    val mdnsDirty = mdnsEnabledDraft != settings.mdnsEnabled ||
+        sanitizeMdnsServiceName(mdnsNameInput) != sanitizeMdnsServiceName(settings.mdnsServiceName)
 
     val parsedPort = parsePort(portInput)
     val portError = portInput.isNotBlank() && parsedPort == null
@@ -1464,6 +2335,331 @@ private fun SettingsTabContent(
                 fontSize = 11.sp,
                 lineHeight = 16.sp
             )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.6f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingToggleRow(
+                title = stringResource(R.string.settings_rate_limit_title),
+                description = stringResource(R.string.settings_rate_limit_desc),
+                checked = settings.authRateLimitEnabled,
+                onCheckedChange = onToggleAuthRateLimit
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = allowlistInput,
+                onValueChange = { allowlistInput = it.take(512) },
+                label = { Text(stringResource(R.string.settings_allowlist_label)) },
+                placeholder = { Text(stringResource(R.string.settings_allowlist_placeholder)) },
+                isError = badAllowlistToken != null,
+                supportingText = if (badAllowlistToken != null) {
+                    {
+                        Text(
+                            text = stringResource(R.string.settings_allowlist_invalid, badAllowlistToken),
+                            color = colors.error
+                        )
+                    }
+                } else null,
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Done
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val activeAllowTokens = remember(allowlistInput) {
+                allowlistInput.split(',', ';', '\n', '\r', '\t', ' ')
+                    .map { it.trim().lowercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "192.168.0.0/16" to "192.168.0.0/16",
+                    "10.0.0.0/8" to "10.0.0.0/8",
+                    "100.64.0.0/10" to "${stringResource(R.string.settings_allowlist_tailscale)} (100.64/10)"
+                ).forEach { (cidr, label) ->
+                    SelectableChip(
+                        label = label,
+                        selected = cidr in activeAllowTokens,
+                        onClick = { allowlistInput = toggleAllowlistPreset(allowlistInput, cidr) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            ActionPillButton(
+                text = stringResource(R.string.action_save_allowlist),
+                icon = Icons.Rounded.Save,
+                variant = if (allowlistDirty && badAllowlistToken == null) ButtonVariant.PRIMARY else ButtonVariant.SECONDARY,
+                enabled = allowlistDirty && badAllowlistToken == null && !status.isBusy,
+                onClick = { onSaveAllowlist(allowlistInput.trim()) }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.settings_allowlist_hint),
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+
+            // Read-Only vs Admin API Token
+            SettingToggleRow(
+                title = stringResource(R.string.settings_admin_token_title),
+                description = stringResource(R.string.settings_admin_token_desc),
+                checked = settings.adminTokenEnabled,
+                onCheckedChange = onToggleAdminToken
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = adminTokenInput,
+                onValueChange = { adminTokenInput = it.take(128) },
+                label = { Text(stringResource(R.string.settings_admin_token_label)) },
+                singleLine = true,
+                isError = adminTokenInput.isNotBlank() && !adminTokenValid,
+                visualTransformation = if (showAdminToken) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(onClick = { showAdminToken = !showAdminToken }) {
+                        Icon(
+                            imageVector = if (showAdminToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            tint = colors.textSecondary
+                        )
+                    }
+                },
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(R.string.settings_admin_token_generate),
+                    icon = Icons.Rounded.VpnKey,
+                    variant = ButtonVariant.SECONDARY,
+                    onClick = {
+                        adminTokenInput = generateSecurePassword(24)
+                        showAdminToken = true
+                    }
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.action_copy),
+                    icon = Icons.Rounded.ContentCopy,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = adminTokenInput.isNotBlank(),
+                    onClick = {
+                        onCopyText("X-Atlas-Token", adminTokenInput.trim())
+                    }
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.settings_admin_token_save),
+                    icon = Icons.Rounded.Save,
+                    variant = if (adminTokenDirty && adminTokenValid) ButtonVariant.PRIMARY else ButtonVariant.SECONDARY,
+                    enabled = adminTokenDirty && (adminTokenInput.isBlank() || adminTokenValid) && !status.isBusy,
+                    onClick = {
+                        val trimmed = adminTokenInput.trim()
+                        if (trimmed.isEmpty()) {
+                            onSaveAdminToken("", false)
+                        } else {
+                            onSaveAdminToken(trimmed, !settings.adminTokenEnabled)
+                        }
+                    }
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.settings_admin_token_hint),
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+        }
+
+        // 2b. mDNS / Zeroconf Discovery
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_mdns_card_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingToggleRow(
+                title = stringResource(R.string.settings_mdns_title),
+                description = stringResource(R.string.settings_mdns_desc),
+                checked = mdnsEnabledDraft,
+                onCheckedChange = { mdnsEnabledDraft = it }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = mdnsNameInput,
+                onValueChange = { mdnsNameInput = it.take(63) },
+                label = { Text(stringResource(R.string.settings_mdns_name_label)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            ActionPillButton(
+                text = stringResource(R.string.settings_mdns_save),
+                icon = Icons.Rounded.Save,
+                variant = if (mdnsDirty) ButtonVariant.PRIMARY else ButtonVariant.SECONDARY,
+                enabled = mdnsDirty && !status.isBusy,
+                onClick = {
+                    val clean = sanitizeMdnsServiceName(mdnsNameInput)
+                    mdnsNameInput = clean
+                    onSaveMdns(mdnsEnabledDraft, clean)
+                }
+            )
+        }
+
+        // 2c. Optional HTTPS / TLS
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_tls_card_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingToggleRow(
+                title = stringResource(R.string.settings_tls_title),
+                description = stringResource(R.string.settings_tls_desc),
+                checked = settings.tlsEnabled,
+                onCheckedChange = onToggleTls
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = AtlasShapes.Control,
+                color = colors.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    if (!tlsCertInfo.exists) {
+                        Text(
+                            text = stringResource(R.string.settings_tls_cert_none),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp
+                        )
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (tlsCertInfo.custom) R.string.settings_tls_cert_custom
+                                    else R.string.settings_tls_cert_self
+                                ),
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (tlsCertInfo.expired) {
+                                Text(
+                                    text = stringResource(R.string.settings_tls_cert_expired),
+                                    color = colors.error,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.settings_tls_cert_meta,
+                                tlsCertInfo.sans.size,
+                                formatEpochDate(tlsCertInfo.notAfter)
+                            ),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                        if (tlsCertInfo.fingerprintSha256.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "SHA-256: ${tlsCertInfo.fingerprintSha256}",
+                                color = colors.sky,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                lineHeight = 14.sp,
+                                modifier = Modifier.clickable {
+                                    onCopyText("TLS SHA-256", tlsCertInfo.fingerprintSha256)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(R.string.settings_tls_regen),
+                    icon = Icons.Rounded.Refresh,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !tlsBusy && !status.isBusy,
+                    onClick = onRegenerateTlsCert
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.settings_tls_export),
+                    icon = Icons.Rounded.Download,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = tlsCertInfo.exists && !tlsBusy,
+                    onClick = onExportTlsCert
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.settings_tls_import),
+                    icon = Icons.Rounded.UploadFile,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !tlsBusy && !status.isBusy,
+                    onClick = onImportTlsCert
+                )
+                if (tlsBusy) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.CenterVertically)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.settings_tls_note),
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
         }
 
         // 3. Background & Power
@@ -1543,9 +2739,182 @@ private fun SettingsTabContent(
                     onClick = onOpenBatterySettings
                 )
             }
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
+            // Thermal Guard
+            SettingToggleRow(
+                title = stringResource(R.string.settings_thermal_guard_title),
+                description = stringResource(R.string.settings_thermal_guard_desc),
+                checked = settings.thermalGuardEnabled,
+                onCheckedChange = { onUpdateThermalGuard(it, settings.maxBatteryTempC) }
+            )
+            if (settings.thermalGuardEnabled) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.settings_thermal_limit),
+                    color = colors.textSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MAX_TEMP_OPTIONS.forEach { temp ->
+                        SelectableChip(
+                            label = "${temp}°C",
+                            selected = settings.maxBatteryTempC == temp,
+                            onClick = { onUpdateThermalGuard(true, temp) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+
+            // Low-Battery Guard
+            SettingToggleRow(
+                title = stringResource(R.string.settings_battery_guard_title),
+                description = stringResource(R.string.settings_battery_guard_desc),
+                checked = settings.lowBatteryGuardEnabled,
+                onCheckedChange = { onUpdateLowBatteryGuard(it, settings.minBatteryPercent) }
+            )
+            if (settings.lowBatteryGuardEnabled) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.settings_battery_limit),
+                    color = colors.textSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MIN_BATTERY_OPTIONS.forEach { pct ->
+                        SelectableChip(
+                            label = "$pct%",
+                            selected = settings.minBatteryPercent == pct,
+                            onClick = { onUpdateLowBatteryGuard(true, pct) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
+            // Crash Recovery & Device Health Stats
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_recovery_title),
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.settings_recovery_summary,
+                            deviceHealth.recovery.totalStarts,
+                            deviceHealth.recovery.crashRecoveryCount
+                        ),
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    val lastAt = deviceHealth.recovery.lastRecoveryAt
+                    Text(
+                        text = if (lastAt > 0L) {
+                            stringResource(
+                                R.string.settings_recovery_last,
+                                formatEpochDateTime(lastAt),
+                                deviceHealth.recovery.lastRecoveryReason.ifBlank { "restart" }
+                            )
+                        } else {
+                            stringResource(R.string.settings_recovery_none)
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                SelectableChip(
+                    label = stringResource(R.string.settings_recovery_reset),
+                    selected = false,
+                    onClick = onResetRecoveryStats
+                )
+            }
         }
 
-        // 4. Appearance & Info
+        // 4. Backup & Restore
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_backup_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.settings_backup_subtitle),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingToggleRow(
+                title = stringResource(R.string.settings_backup_include_creds),
+                description = stringResource(R.string.settings_backup_include_creds_warn),
+                checked = includeCredsInBackup,
+                onCheckedChange = onToggleIncludeCredsInBackup
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(if (backupBusy) R.string.settings_backup_working else R.string.settings_backup_export),
+                    icon = Icons.Rounded.Download,
+                    variant = ButtonVariant.PRIMARY,
+                    enabled = !backupBusy,
+                    onClick = onExportBackup
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.settings_backup_restore),
+                    icon = Icons.Rounded.UploadFile,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !backupBusy,
+                    onClick = onRestoreBackup
+                )
+                if (backupBusy) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.CenterVertically)
+                    )
+                }
+            }
+        }
+
+        // 5. Appearance & Info
         ServerCard {
             Text(
                 text = stringResource(R.string.settings_appearance_title),
@@ -1687,21 +3056,38 @@ private fun InfoRow(label: String, value: String) {
 @Composable
 private fun LogsTabContent(
     logsText: String,
-    onCopyLogs: () -> Unit,
+    onCopyLogs: (String) -> Unit,
+    onExportLogs: (String) -> Unit,
     onClearLogs: () -> Unit
 ) {
     val colors = AtlasThemeTokens.colors
     var autoScroll by remember { mutableStateOf(true) }
-    val verticalScroll = rememberScrollState()
+    var searchQuery by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(LogFilterCategory.ALL) }
+    val listState = rememberLazyListState()
     val horizontalScroll = rememberScrollState()
 
-    val lines = remember(logsText) {
-        if (logsText.isBlank()) emptyList() else logsText.split('\n')
+    val totalCount = remember(logsText) {
+        if (logsText.isBlank()) 0 else logsText.split('\n').count { it.isNotEmpty() }
     }
+    val filteredLines = remember(logsText, searchQuery, category) {
+        filterServerLogLines(logsText, searchQuery, category)
+    }
+    val visibleText = remember(filteredLines) { filteredLines.joinToString("\n") }
 
-    LaunchedEffect(logsText, autoScroll) {
-        if (autoScroll && verticalScroll.maxValue > 0) {
-            verticalScroll.animateScrollTo(verticalScroll.maxValue)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.cardBorder,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.textSecondary,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        cursorColor = colors.accent
+    )
+
+    LaunchedEffect(filteredLines.size, autoScroll) {
+        if (autoScroll && filteredLines.isNotEmpty()) {
+            listState.scrollToItem(filteredLines.lastIndex)
         }
     }
 
@@ -1711,20 +3097,85 @@ private fun LogsTabContent(
             .padding(bottom = 12.dp),
         contentPadding = PaddingValues(16.dp)
     ) {
-        Text(
-            text = stringResource(R.string.logs_title),
-            color = colors.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = stringResource(R.string.logs_subtitle),
-            color = colors.textSecondary,
-            fontSize = 12.sp
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.logs_title),
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.logs_subtitle),
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            if (totalCount > 0) {
+                StatusBadge(
+                    label = stringResource(R.string.logs_count_shown, filteredLines.size, totalCount),
+                    tint = if (filteredLines.size < totalCount) colors.accent else colors.textSecondary
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it.take(120) },
+            label = { Text(stringResource(R.string.logs_search_label)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.logs_clear_search_cd),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else null,
+            singleLine = true,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                LogFilterCategory.ALL to R.string.logs_filter_all,
+                LogFilterCategory.ERROR to R.string.logs_filter_errors,
+                LogFilterCategory.LIVE to R.string.logs_filter_live,
+                LogFilterCategory.AUTH to R.string.logs_filter_auth,
+                LogFilterCategory.SCHED to R.string.logs_filter_sched
+            ).forEach { (cat, labelRes) ->
+                SelectableChip(
+                    label = stringResource(labelRes),
+                    selected = category == cat,
+                    onClick = { category = cat }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1740,7 +3191,13 @@ private fun LogsTabContent(
                 label = stringResource(R.string.action_copy_logs),
                 icon = Icons.Rounded.ContentCopy,
                 selected = false,
-                onClick = onCopyLogs
+                onClick = { onCopyLogs(visibleText) }
+            )
+            SelectableChip(
+                label = stringResource(R.string.logs_export),
+                icon = Icons.Rounded.Download,
+                selected = false,
+                onClick = { onExportLogs(visibleText) }
             )
             SelectableChip(
                 label = stringResource(R.string.action_clear),
@@ -1750,7 +3207,7 @@ private fun LogsTabContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Surface(
             shape = AtlasShapes.Control,
@@ -1761,7 +3218,7 @@ private fun LogsTabContent(
                 .weight(1f)
                 .heightIn(min = 200.dp)
         ) {
-            if (lines.isEmpty()) {
+            if (totalCount == 0) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -1774,17 +3231,30 @@ private fun LogsTabContent(
                         fontSize = 13.sp
                     )
                 }
+            } else if (filteredLines.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.logs_no_matches),
+                        color = Color(0xFF8396AE),
+                        fontSize = 13.sp
+                    )
+                }
             } else {
                 SelectionContainer {
-                    Column(
+                    LazyColumn(
+                        state = listState,
                         verticalArrangement = Arrangement.spacedBy(3.dp),
+                        contentPadding = PaddingValues(12.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(verticalScroll)
                             .horizontalScroll(horizontalScroll)
-                            .padding(12.dp)
                     ) {
-                        lines.forEach { line ->
+                        items(filteredLines) { line ->
                             Text(
                                 text = line,
                                 color = logLineColor(line),
@@ -1804,7 +3274,8 @@ private fun LogsTabContent(
 private fun logLineColor(line: String): Color = when {
     line.contains("[ERR]") || line.contains("[FATAL]") -> Color(0xFFF87171)
     line.contains("[WARN]") -> Color(0xFFFBBF24)
-    line.contains("[SERVICE]") -> Color(0xFFF59879)
+    line.contains("[SERVICE]") || line.contains("[SCHED]") -> Color(0xFFF59879)
+    line.contains("[LIVE]") || line.contains("[EPG]") || line.contains("[HEALTH]") -> Color(0xFFF8B477)
     line.contains("[REQ]") -> Color(0xFF7DD3FC)
     line.contains("[WEBDAV]") -> Color(0xFFC4B5FD)
     line.contains("[AUTH]") -> Color(0xFF34D399)
@@ -1865,4 +3336,29 @@ private fun shareServerUrl(context: Context, url: String) {
             Intent.createChooser(intent, context.getString(R.string.share_chooser))
         )
     }
+}
+
+private fun resolveSafDisplayName(context: Context, uri: Uri): String {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "media_file" } ?: "media_file"
+}
+
+private fun formatEpochDate(epochSec: Long): String {
+    if (epochSec <= 0L) return "—"
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(epochSec * 1000L))
+}
+
+private fun formatEpochDateTime(epochSec: Long): String {
+    if (epochSec <= 0L) return "—"
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(epochSec * 1000L))
 }

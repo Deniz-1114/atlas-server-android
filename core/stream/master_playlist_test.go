@@ -62,20 +62,26 @@ func TestBuildDynamicMasterPlaylist(t *testing.T) {
 }
 
 func TestFilterAndSortStreamsByAudioAndQuality(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg0.ts\n"))
+	}))
+	defer ts.Close()
+
 	source1080Sub := providers.StreamSource{
-		URL:       "https://example.com/sub_1080p.m3u8",
+		URL:       ts.URL + "/sub_1080p.m3u8",
 		Quality:   "1080p",
 		AudioType: providers.AudioTypeSub,
 		Title:     "Film • [TR Altyazı] • 1080p",
 	}
 	source720Sub := providers.StreamSource{
-		URL:       "https://example.com/sub_720p.m3u8",
+		URL:       ts.URL + "/sub_720p.m3u8",
 		Quality:   "720p",
 		AudioType: providers.AudioTypeSub,
 		Title:     "Film • [TR Altyazı] • 720p",
 	}
 	source1080Dub := providers.StreamSource{
-		URL:       "https://example.com/dub_1080p.m3u8",
+		URL:       ts.URL + "/dub_1080p.m3u8",
 		Quality:   "1080p",
 		AudioType: providers.AudioTypeDub,
 		Title:     "Film • [TR Dublaj] • 1080p",
@@ -107,16 +113,31 @@ func TestServeStreamResultDynamicMasterPlaylist(t *testing.T) {
 	cache := vfs.NewMemoryCache()
 	proxy := NewProxyHandler(cfg, cache)
 
+	var requestedPaths []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPaths = append(requestedPaths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		switch r.URL.Path {
+		case "/1080p.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg_1080_0.ts\n"))
+		case "/720p.m3u8":
+			_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg_720_0.ts\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
 	streamRes := &providers.StreamResult{
 		Primary: providers.StreamSource{
-			URL:       "https://cdn.example.com/1080p.m3u8",
+			URL:       upstream.URL + "/1080p.m3u8",
 			Quality:   "1080p",
 			IsHLS:     true,
 			AudioType: providers.AudioTypeSub,
 		},
 		Alternates: []providers.StreamSource{
 			{
-				URL:       "https://cdn.example.com/720p.m3u8",
+				URL:       upstream.URL + "/720p.m3u8",
 				Quality:   "720p",
 				IsHLS:     true,
 				AudioType: providers.AudioTypeSub,
@@ -124,23 +145,29 @@ func TestServeStreamResultDynamicMasterPlaylist(t *testing.T) {
 		},
 	}
 
-	// Request with quality=auto (default)
-	req := httptest.NewRequest("GET", "http://127.0.0.1:8085/stream/resolve?type=movie&title=Inception&audio=sub&quality=auto", nil)
-	rr := httptest.NewRecorder()
-
-	err := proxy.ServeStreamResult(rr, req, streamRes)
-	if err != nil {
-		t.Fatalf("ServeStreamResult error: %v", err)
+	// Request with quality=auto picks primary (1080p) and rewrites segments through /proxy/media
+	reqAuto := httptest.NewRequest("GET", "http://127.0.0.1:8085/stream/resolve?type=movie&title=Inception&audio=sub&quality=auto", nil)
+	rrAuto := httptest.NewRecorder()
+	if err := proxy.ServeStreamResult(rrAuto, reqAuto, streamRes); err != nil {
+		t.Fatalf("ServeStreamResult (auto) error: %v", err)
+	}
+	if rrAuto.Code != http.StatusOK {
+		t.Fatalf("Expected HTTP 200, got: %d", rrAuto.Code)
+	}
+	if !strings.Contains(rrAuto.Header().Get("Content-Type"), "mpegurl") {
+		t.Fatalf("Expected mpegurl content-type, got: %s", rrAuto.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rrAuto.Body.String(), "/proxy/media?u=") {
+		t.Fatalf("Expected rewritten HLS playlist, got:\n%s", rrAuto.Body.String())
 	}
 
-	if rr.Code != http.StatusOK {
-		t.Fatalf("Expected HTTP 200, got: %d", rr.Code)
+	// Request with quality=720p prioritizes the 720p alternate
+	req720 := httptest.NewRequest("GET", "http://127.0.0.1:8085/stream/resolve?type=movie&title=Inception&audio=sub&quality=720p", nil)
+	rr720 := httptest.NewRecorder()
+	if err := proxy.ServeStreamResult(rr720, req720, streamRes); err != nil {
+		t.Fatalf("ServeStreamResult (720p) error: %v", err)
 	}
-	if !strings.Contains(rr.Header().Get("Content-Type"), "mpegurl") {
-		t.Fatalf("Expected mpegurl content-type, got: %s", rr.Header().Get("Content-Type"))
-	}
-	body := rr.Body.String()
-	if !strings.Contains(body, "#EXT-X-STREAM-INF") || !strings.Contains(body, "1080p") || !strings.Contains(body, "720p") {
-		t.Fatalf("Expected dynamic master playlist in response body, got:\n%s", body)
+	if len(requestedPaths) != 2 || requestedPaths[0] != "/1080p.m3u8" || requestedPaths[1] != "/720p.m3u8" {
+		t.Fatalf("Expected upstream requests [/1080p.m3u8 /720p.m3u8], got: %v", requestedPaths)
 	}
 }

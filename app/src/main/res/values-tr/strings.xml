@@ -139,6 +139,15 @@
     <string name="settings_show_password">Parolayı göster</string>
     <string name="settings_hide_password">Parolayı gizle</string>
     <string name="settings_auth_note">HTTP Basic Auth düz HTTP üzerinde şifrelenmez. Yalnızca güvendiğiniz Wi-Fi veya Tailscale ağlarında kullanın. Yeni bilgiler kaydedildiğinde aktif sunucu yeniden başlatılır.</string>
+    <string name="settings_rate_limit_title">Hatalı girişleri sınırla</string>
+    <string name="settings_rate_limit_desc">10 hatalı Basic Auth denemesinden sonra ilgili yerel IP adresini 5 dakika boyunca geçici olarak engeller (HTTP 429).</string>
+    <string name="settings_allowlist_label">Yerel ağ IP izin listesi (isteğe bağlı)</string>
+    <string name="settings_allowlist_placeholder">192.168.1.0/24, 100.64.0.0/10</string>
+    <string name="settings_allowlist_hint">Virgülle ayrılmış IP veya CIDR aralıkları. Tüm LAN istemcilerine izin vermek için boş bırakın. Yerel adres (127.0.0.1 / ::1) her zaman açıktır.</string>
+    <string name="settings_allowlist_invalid">Geçersiz IP veya CIDR kaydı: %1$s</string>
+    <string name="settings_allowlist_saved">IP izin listesi kaydedildi.</string>
+    <string name="action_save_allowlist">Listeyi Kaydet</string>
+    <string name="settings_allowlist_tailscale">Tailscale</string>
     <string name="settings_auth_invalid">Kullanıcı adı 1–64 harf, rakam, ., _, - olmalı. Parola 8–128 karakter olmalıdır.</string>
     <string name="settings_auth_saved">Erişim bilgileri kaydedildi.</string>
     <string name="settings_auth_need_creds">Doğrulamayı açmadan önce geçerli bir kullanıcı adı ve parola kaydedin.</string>
@@ -157,6 +166,48 @@
     <string name="settings_battery_optimized">Optimize — arka planda çalışmaya izin vermek için dokunun</string>
     <string name="settings_battery_open">Ayarları Aç</string>
 
+    <!-- QR Code dialog -->
+    <string name="action_show_qr">QR Kodu Göster</string>
+    <string name="action_close">Kapat</string>
+    <string name="qr_hint">Aynı ağdaki telefon, tablet veya IPTV oynatıcıdan bu QR kodu okutun.</string>
+    <string name="qr_error">QR kodu oluşturulamadı.</string>
+
+    <!-- Streams: Auto-Refresh Schedule, EPG & Channel Prefs -->
+    <string name="streams_schedule_title">Otomatik Yenileme Zamanlaması</string>
+    <string name="streams_schedule_subtitle">Sunucu çalışırken ek M3U listelerini ve XMLTV EPG rehberlerini otomatik olarak günceller.</string>
+    <string name="streams_schedule_off">Kapalı</string>
+    <string name="streams_schedule_hours">%1$d sa</string>
+    <string name="streams_schedule_auto_health">Yenilemeden sonra akış sağlık taraması çalıştır</string>
+    <string name="streams_schedule_next">Sonraki yenileme: %1$s</string>
+    <string name="streams_schedule_disabled">Otomatik yenileme kapalı.</string>
+    <string name="streams_epg_title">TV Rehberi (EPG) Kaynakları</string>
+    <string name="streams_epg_subtitle">Türkiye EPG her zaman açıktır. Bölgesel rehberler ilgili listeler açıldığında otomatik etkinleşir veya aşağıdan zorlanabilir.</string>
+    <string name="streams_epg_tr_always">TR · Her zaman açık</string>
+    <string name="streams_epg_region_auto">%1$s (Oto)</string>
+    <string name="streams_epg_refresh">EPG Yenile</string>
+    <string name="streams_epg_refreshing">EPG yenileniyor…</string>
+    <string name="streams_epg_refreshed">EPG güncellendi: %1$d kanal (%2$d program).</string>
+    <string name="streams_epg_stats">%1$d kanal • %2$d program</string>
+    <string name="streams_epg_empty">EPG henüz yüklenmedi</string>
+    <string name="streams_epg_url_label">Özel XMLTV adresi (https://…xml.gz)</string>
+    <string name="streams_epg_add">EPG Ekle</string>
+    <string name="streams_epg_added">Özel EPG kaynağı eklendi.</string>
+    <string name="streams_epg_removed">Özel EPG kaynağı kaldırıldı.</string>
+    <string name="streams_epg_duplicate">Bu EPG adresi zaten ekli.</string>
+    <string name="streams_prefs_summary">★ %1$d favori • %2$d gizli • %3$d yeniden adlandırılmış (Web arayüzünden yönetilir)</string>
+
+    <!-- Settings: Backup & Restore -->
+    <string name="settings_backup_title">Yedekle ve Geri Yükle</string>
+    <string name="settings_backup_subtitle">Sunucu ayarlarını, özel M3U listelerini, yerel .m3u dosyalarını, kanal favori/gizleme tercihlerini, EPG kaynaklarını ve library.json dosyasını dışa veya içe aktarın.</string>
+    <string name="settings_backup_include_creds">Basic Auth kullanıcı adı ve şifresini dahil et</string>
+    <string name="settings_backup_include_creds_warn">JSON yedek dosyasında düz metin olarak saklanır. Dosyayı gizli tutun.</string>
+    <string name="settings_backup_export">Yedeği Dışa Aktar</string>
+    <string name="settings_backup_restore">Yedeği Geri Yükle</string>
+    <string name="settings_backup_working">İşleniyor…</string>
+    <string name="settings_backup_exported">Yedek başarıyla dışa aktarıldı.</string>
+    <string name="settings_backup_restored">Geri yüklendi: %1$d hazır liste, %2$d özel liste, %3$d yerel dosya, %4$d kanal tercihi.</string>
+    <string name="settings_backup_failed">Yedekleme işlemi başarısız: %1$s</string>
+
     <!-- Settings: Appearance & About -->
     <string name="settings_appearance_title">Görünüm ve Bilgi</string>
     <string name="settings_theme_label">Tema</string>
@@ -174,11 +225,27 @@
 
     <!-- Logs -->
     <string name="logs_title">Sunucu Kayıtları</string>
-    <string name="logs_subtitle">Gömülü anthology-dav motorunun canlı çıktısı (son 250 satır).</string>
+    <string name="logs_subtitle">Gömülü anthology-dav motorunun canlı çıktısı (en fazla 2.000 satır).</string>
+    <string name="logs_search_label">Kayıtlarda ara…</string>
+    <string name="logs_clear_search_cd">Aramayı temizle</string>
+    <string name="logs_filter_all">Tümü</string>
+    <string name="logs_filter_errors">Hatalar</string>
+    <string name="logs_filter_live">Canlı / EPG</string>
+    <string name="logs_filter_auth">Güvenlik</string>
+    <string name="logs_filter_sched">Zamanlayıcı</string>
+    <string name="logs_count_shown">%2$d satırdan %1$d tanesi gösteriliyor</string>
+    <string name="logs_no_matches">Geçerli filtreyle eşleşen kayıt satırı yok.</string>
     <string name="logs_autoscroll">Otomatik kaydır</string>
+    <string name="logs_export">.log Dışa Aktar</string>
+    <string name="logs_exported">Kayıtlar başarıyla dışa aktarıldı.</string>
+    <string name="logs_export_failed">Kayıtlar dışa aktarılamadı: %1$s</string>
     <string name="logs_empty">Henüz kayıt yok. Canlı etkinliği görmek için sunucuyu başlatın.</string>
     <string name="logs_copied">Kayıtlar panoya kopyalandı.</string>
     <string name="logs_cleared">Kayıtlar temizlendi.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_label">Atlas Server</string>
+    <string name="qs_tile_stopped">Durduruldu</string>
 
     <!-- Feedback -->
     <string name="copied_label">Kopyalandı: %1$s</string>
@@ -202,4 +269,107 @@
     <string name="notif_action_restart">Yeniden Başlat</string>
     <string name="err_start_failed">Sunucu başlatılamadı</string>
     <string name="err_timeout">Android ön plan servis süre sınırı nedeniyle durduruldu. Pil optimizasyonunu kapatıp yeniden başlatın.</string>
+
+    <!-- Tier 4: Pause state, Device Guard & Crash Recovery -->
+    <string name="status_paused">Duraklatıldı</string>
+    <string name="hero_paused">Koruma ile Duraklatıldı</string>
+    <string name="action_resume_now">Şimdi Devam Et (15 dk Ertele)</string>
+    <string name="action_delete">Sil</string>
+    <string name="notif_paused_thermal">Duraklatıldı (aşırı ısınma: %1$s) — soğuyunca devam eder</string>
+    <string name="notif_paused_battery">Duraklatıldı (düşük pil: %1$s) — şarjda devam eder</string>
+    <string name="guard_banner_thermal">Sunucu aşırı ısınmayı önlemek için otomatik duraklatıldı. Sıcaklık güvenli seviyeye inince yeniden başlayacak.</string>
+    <string name="guard_banner_battery">Sunucu düşük pil nedeniyle otomatik duraklatıldı. Şarja takın veya pil yükselince otomatik devam etsin.</string>
+    <string name="badge_https">HTTPS / TLS</string>
+    <string name="badge_admin_token">Yönetici Anahtarı</string>
+    <string name="badge_mdns">mDNS: %1$s</string>
+    <string name="stats_media_radio_summary">Yerel medya: %1$d dosya • Radyo: %2$d istasyon</string>
+    <string name="stats_open_media">Aç</string>
+    <string name="ep_media_playlist">Yerel Medya ve Müzik (M3U)</string>
+    <string name="ep_media_desc">Yerel MP3, FLAC, MP4 ve MKV dosyaları</string>
+    <string name="ep_radio_playlist">İnternet Radyosu (M3U)</string>
+    <string name="ep_radio_desc">Resmi açık ve özel radyo akışları</string>
+    <string name="streams_sub_live">Canlı TV &amp; EPG</string>
+    <string name="streams_sub_media">Medya &amp; Radyo</string>
+
+    <!-- Tier 4: Local Media & Internet Radio -->
+    <string name="media_card_title">Yerel Medya ve Müzik Sunucusu</string>
+    <string name="media_card_subtitle">Yerel ses ve video dosyalarını HTTP aralık desteğiyle /media.m3u üzerinden sunar. Web arayüzünden de dosya yükleyebilirsiniz.</string>
+    <string name="media_stats_line">%1$d ses • %2$d video • %3$s</string>
+    <string name="media_import_action">Ses / Video İçe Aktar</string>
+    <string name="media_importing">İçe aktarılıyor…</string>
+    <string name="media_imported_count">%1$d medya dosyası içe aktarıldı</string>
+    <string name="media_import_failed">İçe aktarma başarısız: %1$s</string>
+    <string name="media_deleted">Silindi: %1$s</string>
+    <string name="media_extra_dir_label">İsteğe bağlı salt-okunur ek klasör</string>
+    <string name="media_extra_dir_hint">İsteğe bağlı yol (örn: /sdcard/Music veya TV kutusu USB). Okunamayan yollar atlanır.</string>
+    <string name="media_extra_dir_save">Yolu Kaydet</string>
+    <string name="media_extra_dir_saved">Ek medya klasörü kaydedildi</string>
+    <string name="media_empty">Henüz yerel medya dosyası yok. Yukarıdan MP3, FLAC, OGG, Opus, MP4 veya MKV içe aktarın ya da tarayıcıdan Web UI → Medya &amp; Radyo ile yükleyin.</string>
+    <string name="radio_card_title">İnternet Radyosu</string>
+    <string name="radio_card_subtitle">Seçkin resmi HTTPS yayınları (TRT Radyo, SomaFM, Radio Paradise) ve kendi istasyonlarınız /radio.m3u adresinden sunulur.</string>
+    <string name="radio_stats_line">%1$d / %2$d istasyon açık</string>
+    <string name="radio_name_label">İstasyon adı</string>
+    <string name="radio_url_label">Yayın URL (HTTP / HTTPS)</string>
+    <string name="radio_genre_label">Tür</string>
+    <string name="radio_country_label">Bölge</string>
+    <string name="radio_add_action">İstasyon Ekle</string>
+    <string name="radio_added">İstasyon eklendi: %1$s</string>
+    <string name="radio_deleted">İstasyon silindi: %1$s</string>
+    <string name="radio_action_failed">Radyo güncellenemedi: %1$s</string>
+
+    <!-- Tier 4: Admin API Token (Read-only vs Admin) -->
+    <string name="settings_admin_token_title">Yönetici API Anahtarı (Salt-Okunur İzleme)</string>
+    <string name="settings_admin_token_desc">Oynatma adreslerini (/live.m3u, /dav/ okuma, yayınlar) izleyicilere açık tutar; yenileme, yükleme, yedek ve düzenlemeler için X-Atlas-Token veya Bearer ister.</string>
+    <string name="settings_admin_token_label">Yönetici anahtarı (12–128 karakter)</string>
+    <string name="settings_admin_token_generate">Oluştur</string>
+    <string name="settings_admin_token_save">Anahtarı Kaydet</string>
+    <string name="settings_admin_token_saved">Yönetici API anahtarı kaydedildi</string>
+    <string name="settings_admin_token_need_value">Önce en az 12 karakterli (boşluksuz) bir anahtar girin veya oluşturun.</string>
+    <string name="settings_admin_token_hint">X-Atlas-Token başlığı (Basic Auth ile birlikte çalışır), Authorization: Bearer gönderin veya Web UI sağ üst menüye girin. Yerel erişim açık kalır.</string>
+
+    <!-- Tier 4: mDNS / Zeroconf -->
+    <string name="settings_mdns_card_title">mDNS / Zeroconf Keşfi</string>
+    <string name="settings_mdns_title">Yerel Ağda Yayınla</string>
+    <string name="settings_mdns_desc">LAN erişimi açıkken Android NSD ile _http._tcp / _webdav._tcp (TLS ile _https/_webdavs) duyurur.</string>
+    <string name="settings_mdns_name_label">Yayınlanan servis adı</string>
+    <string name="settings_mdns_save">mDNS Kaydet</string>
+    <string name="settings_mdns_saved">mDNS keşif ayarları kaydedildi</string>
+
+    <!-- Tier 4: Optional HTTPS / TLS -->
+    <string name="settings_tls_card_title">HTTPS / TLS (İsteğe Bağlı)</string>
+    <string name="settings_tls_title">HTTPS / TLS Etkinleştir</string>
+    <string name="settings_tls_desc">Otomatik oluşturulan kendinden imzalı ECDSA sertifikası veya kendi PEM sertifikanızla trafiği şifreler.</string>
+    <string name="settings_tls_note">Kendinden imzalı sertifikalar tarayıcılarda ve bazı IPTV oynatıcılarda güven uyarısı gösterir. Özel ev Wi-Fi ağı veya Tailscale (zaten şifreli) için düz HTTP genelde daha kolaydır.</string>
+    <string name="settings_tls_cert_none">Henüz sertifika yok — ilk HTTPS başlatmada otomatik oluşturulacak.</string>
+    <string name="settings_tls_cert_custom">Özel PEM Sertifikası</string>
+    <string name="settings_tls_cert_self">Kendinden İmzalı ECDSA Sertifikası</string>
+    <string name="settings_tls_cert_meta">%1$d SAN • Bitiş %2$s</string>
+    <string name="settings_tls_cert_expired">SÜRESİ DOLDU</string>
+    <string name="settings_tls_regen">Sertifikayı Yenile</string>
+    <string name="settings_tls_export">.crt Dışa Aktar</string>
+    <string name="settings_tls_import">.crt &amp; .key İçe Aktar</string>
+    <string name="settings_tls_pick_key">Sertifika yüklendi — şimdi eşleşen özel anahtarı (.key / .pem) seçin.</string>
+    <string name="settings_tls_regenerated">Yeni kendinden imzalı TLS sertifikası oluşturuldu</string>
+    <string name="settings_tls_exported">Genel sertifika (.crt) dışa aktarıldı</string>
+    <string name="settings_tls_imported">Özel TLS sertifikası içe aktarıldı</string>
+    <string name="settings_tls_failed">TLS sertifika hatası: %1$s</string>
+
+    <!-- Tier 4: Thermal / Battery Guard & Crash Recovery Stats -->
+    <string name="settings_thermal_guard_title">Isı Koruması</string>
+    <string name="settings_thermal_guard_desc">Cihaz ağır termal kısıtlamaya girerse veya pil sıcaklığı limite ulaşırsa sunucuyu otomatik duraklatır (−4°C düşüşte devam eder).</string>
+    <string name="settings_thermal_limit">Maks. pil sıcaklığı:</string>
+    <string name="settings_battery_guard_title">Düşük Pil Koruması</string>
+    <string name="settings_battery_guard_desc">Şarjda değilken pil eşiğin altına inerse otomatik duraklatır (pilsiz TV kutularında atlanır; şarjda veya +%5\'te devam eder).</string>
+    <string name="settings_battery_limit">Altında duraklat:</string>
+    <string name="settings_recovery_title">Cihaz Sağlığı ve Kurtarma İstatistikleri</string>
+    <string name="settings_recovery_summary">Başlatma: %1$d • Beklenmedik kurtarma: %2$d</string>
+    <string name="settings_recovery_last">Son kurtarma: %1$s (%2$s)</string>
+    <string name="settings_recovery_none">Beklenmedik yeniden başlatma kaydı yok.</string>
+    <string name="settings_recovery_reset">İstatistikleri Sıfırla</string>
+    <string name="settings_recovery_reset_done">Kurtarma istatistikleri sıfırlandı</string>
+    <string name="health_chip_battery">Pil %1$d%%</string>
+    <string name="health_chip_charging">Şarj %1$d%%</string>
+    <string name="health_chip_ac">Priz Gücü</string>
+    <string name="health_chip_temp">%1$.1f°C</string>
+    <string name="health_chip_recoveries">Kurtarma: %1$d</string>
 </resources>

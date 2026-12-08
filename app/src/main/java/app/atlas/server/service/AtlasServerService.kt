@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -14,6 +15,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -22,12 +24,27 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.MainActivity
 import app.atlas.server.R
 import app.atlas.server.data.AtlasJson
+import app.atlas.server.data.BackupRestoreSummary
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.CrashRecoveryStats
+import app.atlas.server.data.DeviceHealthState
+import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
+import app.atlas.server.data.GuardDecision
+import app.atlas.server.data.GuardPauseReason
+import app.atlas.server.data.LocalMediaItem
+import app.atlas.server.data.RadioStationItem
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.ThermalLevel
+import app.atlas.server.data.TlsCertInfo
+import app.atlas.server.data.evaluateDeviceGuard
+import app.atlas.server.data.isSupportedMediaFilename
+import app.atlas.server.data.sanitizeLocalMediaFilename
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,11 +53,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.builtins.ListSerializer
 import mobile.Mobile
 import java.io.File
+import java.io.InputStream
+import java.util.Locale
 
 class AtlasServerService : Service() {
 
@@ -50,19 +72,36 @@ class AtlasServerService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkDebounceJob: Job? = null
+    private var guardMonitorJob: Job? = null
+    @Volatile
+    private var guardSnoozeUntilMs: Long = 0L
+    private lateinit var mdnsAdvertiser: AtlasMdnsAdvertiser
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel(this)
+        mdnsAdvertiser = AtlasMdnsAdvertiser(this) { registeredLabel ->
+            _state.update { cur ->
+                if (cur.isRunning || registeredLabel.isEmpty()) {
+                    cur.copy(mdnsRegisteredName = registeredLabel)
+                } else {
+                    cur
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val isStickyRestart = intent == null
         val action = intent?.action ?: ACTION_START
 
         if (action == ACTION_STOP) {
+            guardSnoozeUntilMs = 0L
             scope.launch {
                 engineMutex.withLock {
+                    stopGuardMonitor()
                     stopEngineLocked(nextPhase = ServerPhase.STOPPED, error = null)
+                    runCatching { AtlasServerApp.instance.settings.recordCleanShutdown() }
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -78,10 +117,20 @@ class AtlasServerService : Service() {
         startForegroundCompat(placeholderNotif)
 
         val forceRestart = action == ACTION_RESTART
+        val manualResumeFromGuard = !isStickyRestart && current.isPaused
+        if (manualResumeFromGuard) {
+            guardSnoozeUntilMs = System.currentTimeMillis() + GUARD_MANUAL_SNOOZE_MS
+            runCatching { Mobile.appendLog("[GUARD] Manual start override — pausing guard checks for 15 minutes.") }
+        }
         scope.launch {
             engineMutex.withLock {
                 val settings = AtlasServerApp.instance.settings.getSettings()
-                startOrRestartLocked(settings, forceRestart = forceRestart)
+                startOrRestartLocked(
+                    settings = settings,
+                    forceRestart = forceRestart || manualResumeFromGuard,
+                    isStickyRestart = isStickyRestart,
+                    recordStats = true
+                )
             }
         }
 
@@ -91,13 +140,16 @@ class AtlasServerService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Handle OS foreground-service timeout callbacks cleanly to avoid RemoteServiceException
         // (specialUse removes Android 15's 6-hour dataSync limit, kept as defensive safety net).
-        runCatching { Mobile.appendLog("Foreground service timeout reached; stopping server.") }
+        runCatching { Mobile.appendLog("[GUARD] Foreground service timeout reached; stopping server.") }
         scope.launch {
             engineMutex.withLock {
+                stopGuardMonitor()
                 stopEngineLocked(
                     nextPhase = ServerPhase.ERROR,
                     error = getString(R.string.err_timeout)
                 )
+                runCatching { AtlasServerApp.instance.settings.recordUnexpectedStop("timeout") }
+                refreshDeviceHealthLocked()
             }
             postAlertNotification(getString(R.string.notif_timeout))
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -106,7 +158,11 @@ class AtlasServerService : Service() {
     }
 
     override fun onDestroy() {
+        stopGuardMonitor()
         unregisterNetworkCallback()
+        if (::mdnsAdvertiser.isInitialized) {
+            runCatching { mdnsAdvertiser.unregister() }
+        }
         runCatching {
             if (Mobile.isRunning()) {
                 Mobile.stopServer()
@@ -119,6 +175,8 @@ class AtlasServerService : Service() {
                 phase = ServerPhase.STOPPED,
                 baseUrl = "",
                 lanUrl = "",
+                mdnsRegisteredName = "",
+                guardPauseReason = null,
                 keepAwakeActive = false,
                 error = null
             )
@@ -137,19 +195,28 @@ class AtlasServerService : Service() {
         }
     }
 
-    private suspend fun startOrRestartLocked(settings: ServerSettings, forceRestart: Boolean) {
+    private suspend fun startOrRestartLocked(
+        settings: ServerSettings,
+        forceRestart: Boolean,
+        isStickyRestart: Boolean = false,
+        recordStats: Boolean = true
+    ) {
         val prev = _state.value
         val sameConfig = prev.phase == ServerPhase.RUNNING &&
             Mobile.isRunning() &&
             prev.host == settings.bindHost &&
             prev.port == settings.port &&
-            prev.authActive == settings.effectiveAuthActive
+            prev.authActive == settings.effectiveAuthActive &&
+            prev.adminTokenActive == settings.effectiveAdminTokenActive &&
+            prev.tlsActive == settings.tlsEnabled
 
         if (!forceRestart && sameConfig) {
-            // Only update wake/wifi locks if that setting changed.
+            // Only update wake/wifi locks & mDNS if those settings changed.
             applyLocks(settings.keepAwake)
-            _state.value = prev.copy(keepAwakeActive = settings.keepAwake)
+            syncMdnsLocked(settings)
+            _state.update { it.copy(keepAwakeActive = settings.keepAwake) }
             updateRunningNotification(_state.value)
+            startGuardMonitor()
             return
         }
 
@@ -158,6 +225,8 @@ class AtlasServerService : Service() {
             host = settings.bindHost,
             port = settings.port,
             authActive = settings.effectiveAuthActive,
+            adminTokenActive = settings.effectiveAdminTokenActive,
+            tlsActive = settings.tlsEnabled,
             keepAwakeActive = false,
             error = null
         )
@@ -167,7 +236,9 @@ class AtlasServerService : Service() {
             if (Mobile.isRunning()) {
                 Mobile.appendLog("Restarting server with updated configuration...")
                 Mobile.stopServer()
+                runCatching { AtlasServerApp.instance.settings.recordCleanShutdown() }
             }
+            mdnsAdvertiser.unregister()
             releaseLocks()
 
             val extraFile = File(filesDir, "extra_sources.json")
@@ -180,6 +251,19 @@ class AtlasServerService : Service() {
                 syncExtraSources(applicationContext, settings.toExtraSourcesConfig())
             }
 
+            Mobile.setLANSecurityConfig(
+                settings.lanIpAllowlist.trim(),
+                settings.authRateLimitEnabled
+            )
+            Mobile.setAdminToken(settings.effectiveAdminToken)
+            Mobile.setTLSConfig(settings.tlsEnabled)
+            Mobile.setExtraMediaDir(settings.extraMediaDir.trim())
+            syncUiPrefs(
+                themeMode = settings.themeMode,
+                colorPalette = settings.colorPalette,
+                language = Locale.getDefault().language
+            )
+
             Mobile.startServerWithAuth(
                 filesDir.absolutePath,
                 settings.bindHost,
@@ -188,17 +272,35 @@ class AtlasServerService : Service() {
                 settings.effectivePassword
             )
 
+            if (recordStats) {
+                val (wasRecovery, stats) = AtlasServerApp.instance.settings.recordEngineStart(isStickyRestart)
+                if (wasRecovery) {
+                    Mobile.appendLog(
+                        "[GUARD] Recovered after unexpected stop (${stats.lastRecoveryReason}; total recoveries: ${stats.crashRecoveryCount})"
+                    )
+                }
+                _deviceHealth.value = readDeviceHealthSnapshot(
+                    context = applicationContext,
+                    guardPauseReason = null,
+                    recovery = stats
+                )
+            }
+
             applyLocks(settings.keepAwake)
             registerNetworkCallback()
 
-            val base = Mobile.getBaseURL().ifBlank { "http://127.0.0.1:${settings.port}" }
+            val scheme = if (settings.tlsEnabled) "https" else "http"
+            val base = Mobile.getBaseURL().ifBlank { "$scheme://127.0.0.1:${settings.port}" }
             val lan = if (settings.bindLan) Mobile.getLANURL() else ""
-            val authNote = when {
-                !settings.bindLan -> "localhost-only"
-                settings.effectiveAuthActive -> "LAN + Basic Auth"
-                else -> "LAN (open)"
-            }
-            Mobile.appendLog("Listening on ${settings.bindHost}:${settings.port} ($authNote)")
+            val flags = buildList {
+                add(if (settings.bindLan) "LAN" else "localhost-only")
+                if (settings.tlsEnabled) add("HTTPS/TLS")
+                if (settings.effectiveAuthActive) add("Basic Auth")
+                if (settings.effectiveAdminTokenActive) add("Admin Token")
+                if (settings.bindLan && settings.lanIpAllowlist.isNotBlank()) add("IP allowlist")
+                if (settings.bindLan && settings.mdnsEnabled) add("mDNS")
+            }.joinToString(" + ")
+            Mobile.appendLog("Listening on ${settings.bindHost}:${settings.port} ($flags)")
 
             val runningStatus = ServerStatus(
                 phase = ServerPhase.RUNNING,
@@ -207,34 +309,175 @@ class AtlasServerService : Service() {
                 baseUrl = base,
                 lanUrl = lan,
                 authActive = settings.effectiveAuthActive,
+                adminTokenActive = settings.effectiveAdminTokenActive,
+                tlsActive = settings.tlsEnabled,
+                mdnsRegisteredName = "",
+                guardPauseReason = null,
                 keepAwakeActive = settings.keepAwake,
                 networkRevision = prev.networkRevision + 1L,
                 error = null
             )
             _state.value = runningStatus
-            updateRunningNotification(runningStatus)
+            syncMdnsLocked(settings)
+            startGuardMonitor()
+            updateRunningNotification(_state.value)
+            AtlasTileService.requestSync(applicationContext)
         } catch (e: Exception) {
+            stopGuardMonitor()
+            mdnsAdvertiser.unregister()
             unregisterNetworkCallback()
             releaseLocks()
             val message = e.message?.takeIf { it.isNotBlank() } ?: getString(R.string.err_start_failed)
             runCatching { Mobile.appendLog("Start error: $message") }
+            runCatching { AtlasServerApp.instance.settings.recordCleanShutdown() }
             _state.value = ServerStatus(
                 phase = ServerPhase.ERROR,
                 host = settings.bindHost,
                 port = settings.port,
                 authActive = settings.effectiveAuthActive,
+                adminTokenActive = settings.effectiveAdminTokenActive,
+                tlsActive = settings.tlsEnabled,
                 keepAwakeActive = false,
                 error = message
             )
+            AtlasTileService.requestSync(applicationContext)
             postAlertNotification(getString(R.string.notif_error, message))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
+    private fun syncMdnsLocked(settings: ServerSettings) {
+        if (settings.bindLan && settings.mdnsEnabled) {
+            mdnsAdvertiser.register(
+                serviceName = settings.mdnsServiceName,
+                port = settings.port,
+                tlsEnabled = settings.tlsEnabled,
+                authActive = settings.effectiveAuthActive,
+                adminTokenActive = settings.effectiveAdminTokenActive
+            )
+        } else {
+            mdnsAdvertiser.unregister()
+        }
+    }
+
+    private fun startGuardMonitor() {
+        if (guardMonitorJob?.isActive == true) return
+        guardMonitorJob = scope.launch {
+            while (isActive) {
+                delay(GUARD_POLL_INTERVAL_MS)
+                runCatching {
+                    engineMutex.withLock {
+                        evaluateGuardTickLocked()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopGuardMonitor() {
+        guardMonitorJob?.cancel()
+        guardMonitorJob = null
+    }
+
+    private suspend fun refreshDeviceHealthLocked() {
+        val stats = runCatching { AtlasServerApp.instance.settings.getRecoveryStats() }
+            .getOrDefault(CrashRecoveryStats())
+        _deviceHealth.value = readDeviceHealthSnapshot(
+            context = applicationContext,
+            guardPauseReason = _state.value.guardPauseReason,
+            recovery = stats
+        )
+    }
+
+    private suspend fun evaluateGuardTickLocked() {
+        val current = _state.value
+        val settings = AtlasServerApp.instance.settings.getSettings()
+        val stats = AtlasServerApp.instance.settings.getRecoveryStats()
+        val snapshot = readDeviceHealthSnapshot(
+            context = applicationContext,
+            guardPauseReason = current.guardPauseReason,
+            recovery = stats
+        )
+        _deviceHealth.value = snapshot
+
+        if (current.phase != ServerPhase.RUNNING && current.phase != ServerPhase.PAUSED) {
+            return
+        }
+        if (current.phase == ServerPhase.RUNNING && System.currentTimeMillis() < guardSnoozeUntilMs) {
+            return
+        }
+
+        val decision = evaluateDeviceGuard(
+            isRunning = current.phase == ServerPhase.RUNNING,
+            currentPauseReason = current.guardPauseReason,
+            hasBattery = snapshot.hasBattery,
+            batteryPercent = snapshot.batteryPercent,
+            isCharging = snapshot.isCharging,
+            batteryTempC = snapshot.batteryTempC,
+            thermalLevel = snapshot.thermalLevel,
+            thermalGuardEnabled = settings.thermalGuardEnabled,
+            maxBatteryTempC = settings.maxBatteryTempC,
+            lowBatteryGuardEnabled = settings.lowBatteryGuardEnabled,
+            minBatteryPercent = settings.minBatteryPercent
+        )
+
+        when (decision) {
+            GuardDecision.PAUSE_OVERHEAT -> pauseForGuardLocked(
+                reason = GuardPauseReason.OVERHEAT,
+                detail = if (snapshot.batteryTempC > 0f) {
+                    String.format(Locale.US, "%.1f°C / %s", snapshot.batteryTempC, snapshot.thermalLevel.name)
+                } else {
+                    snapshot.thermalLevel.name
+                }
+            )
+            GuardDecision.PAUSE_LOW_BATTERY -> pauseForGuardLocked(
+                reason = GuardPauseReason.LOW_BATTERY,
+                detail = "${snapshot.batteryPercent}%"
+            )
+            GuardDecision.RESUME -> {
+                Mobile.appendLog("[GUARD] Conditions normal again — auto-resuming server.")
+                startOrRestartLocked(settings = settings, forceRestart = true, isStickyRestart = false, recordStats = false)
+            }
+            GuardDecision.NONE -> Unit
+        }
+    }
+
+    private suspend fun pauseForGuardLocked(reason: GuardPauseReason, detail: String) {
+        val prev = _state.value
+        Mobile.appendLog("[GUARD] Pausing server ($reason: $detail) — will resume automatically once safe.")
+        mdnsAdvertiser.unregister()
+        runCatching {
+            if (Mobile.isRunning()) {
+                Mobile.stopServer()
+            }
+        }
+        releaseLocks()
+        AtlasServerApp.instance.settings.recordGuardPause()
+
+        _state.value = prev.copy(
+            phase = ServerPhase.PAUSED,
+            baseUrl = "",
+            lanUrl = "",
+            mdnsRegisteredName = "",
+            guardPauseReason = reason,
+            keepAwakeActive = false,
+            error = null
+        )
+        refreshDeviceHealthLocked()
+        val notifText = when (reason) {
+            GuardPauseReason.OVERHEAT -> getString(R.string.notif_paused_thermal, detail)
+            GuardPauseReason.LOW_BATTERY -> getString(R.string.notif_paused_battery, detail)
+        }
+        notifyStatus(notifText, showControls = true)
+        AtlasTileService.requestSync(applicationContext)
+    }
+
     private fun stopEngineLocked(nextPhase: ServerPhase, error: String?) {
         val prev = _state.value
         _state.value = prev.copy(phase = ServerPhase.STOPPING, error = null)
+        AtlasTileService.requestSync(applicationContext)
+        mdnsAdvertiser.unregister()
         unregisterNetworkCallback()
         runCatching {
             if (Mobile.isRunning()) {
@@ -249,10 +492,15 @@ class AtlasServerService : Service() {
             baseUrl = "",
             lanUrl = "",
             authActive = false,
+            adminTokenActive = false,
+            tlsActive = prev.tlsActive,
+            mdnsRegisteredName = "",
+            guardPauseReason = null,
             keepAwakeActive = false,
             networkRevision = prev.networkRevision,
             error = error
         )
+        AtlasTileService.requestSync(applicationContext)
     }
 
     private fun registerNetworkCallback() {
@@ -301,7 +549,12 @@ class AtlasServerService : Service() {
             if (current.isLanBound && newLan != current.lanUrl) {
                 val label = newLan.ifBlank { current.baseUrl }
                 runCatching { Mobile.appendLog("Network changed — updated URL: $label") }
+                runCatching {
+                    val settings = AtlasServerApp.instance.settings.getSettings()
+                    syncMdnsLocked(settings)
+                }
                 updateRunningNotification(updated)
+                AtlasTileService.requestSync(applicationContext)
             }
         }
     }
@@ -423,12 +676,20 @@ class AtlasServerService : Service() {
         const val CHANNEL_ID = "atlas_server_channel"
         private const val NOTIF_ID = 8085
         private const val ALERT_NOTIF_ID = 8086
+        private const val GUARD_POLL_INTERVAL_MS = 30_000L
+        private const val GUARD_MANUAL_SNOOZE_MS = 15 * 60_000L
         const val ACTION_START = "app.atlas.server.action.START_SERVER"
         const val ACTION_RESTART = "app.atlas.server.action.RESTART_SERVER"
         const val ACTION_STOP = "app.atlas.server.action.STOP_SERVER"
 
         private val _state = MutableStateFlow(ServerStatus())
         val state: StateFlow<ServerStatus> = _state
+
+        private val _deviceHealth = MutableStateFlow(DeviceHealthState())
+        val deviceHealth: StateFlow<DeviceHealthState> = _deviceHealth
+
+        private val localMediaListSerializer = ListSerializer(LocalMediaItem.serializer())
+        private val radioListSerializer = ListSerializer(RadioStationItem.serializer())
 
         fun createNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -522,5 +783,208 @@ class AtlasServerService : Service() {
             if (raw.isBlank()) null
             else AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
         }.getOrNull()
+
+        fun refreshEpg(context: Context): EPGStatus? = runCatching {
+            val raw = Mobile.refreshEPG(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(EPGStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getEpgStatus(): EPGStatus? = runCatching {
+            val raw = Mobile.getEPGStatus()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(EPGStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getSchedulerStatus(): SchedulerStatus? = runCatching {
+            val raw = Mobile.getSchedulerStatus()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(SchedulerStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getChannelPrefsSummary(context: Context): ChannelPrefsSummary? = runCatching {
+            val raw = Mobile.getChannelPrefsSummary(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(ChannelPrefsSummary.serializer(), raw)
+        }.getOrNull()
+
+        fun exportBackupJson(context: Context): String =
+            Mobile.exportBackupJSON(context.filesDir.absolutePath)
+
+        fun importBackupJson(context: Context, bundleJson: String): BackupRestoreSummary {
+            val raw = Mobile.importBackupJSON(context.filesDir.absolutePath, bundleJson)
+            return if (raw.isBlank()) BackupRestoreSummary()
+            else AtlasJson.decodeFromString(BackupRestoreSummary.serializer(), raw)
+        }
+
+        fun syncUiPrefs(themeMode: String, colorPalette: String, language: String) {
+            runCatching {
+                val normLang = if (language.lowercase(Locale.ROOT).startsWith("en")) "en" else "tr"
+                Mobile.setUIPrefs(themeMode, colorPalette, normLang)
+            }
+        }
+
+        fun readDeviceHealthSnapshot(
+            context: Context,
+            guardPauseReason: GuardPauseReason? = _state.value.guardPauseReason,
+            recovery: CrashRecoveryStats = _deviceHealth.value.recovery
+        ): DeviceHealthState {
+            var hasBattery = false
+            var batteryPct = -1
+            var isCharging = false
+            var tempC = -1f
+            runCatching {
+                val batt = context.applicationContext.registerReceiver(
+                    null,
+                    IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                )
+                if (batt != null) {
+                    hasBattery = batt.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false)
+                    val level = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = batt.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (hasBattery && level >= 0 && scale > 0) {
+                        batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                    }
+                    val status = batt.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                    val plugged = batt.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                    isCharging = plugged != 0 ||
+                        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                        status == BatteryManager.BATTERY_STATUS_FULL
+                    val rawTemp = batt.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+                    if (rawTemp > 0) {
+                        tempC = rawTemp / 10f
+                    }
+                }
+            }
+            val thermal = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val pm = context.applicationContext.getSystemService(POWER_SERVICE) as? PowerManager
+                    when (pm?.currentThermalStatus) {
+                        PowerManager.THERMAL_STATUS_LIGHT -> ThermalLevel.LIGHT
+                        PowerManager.THERMAL_STATUS_MODERATE -> ThermalLevel.MODERATE
+                        PowerManager.THERMAL_STATUS_SEVERE -> ThermalLevel.SEVERE
+                        PowerManager.THERMAL_STATUS_CRITICAL,
+                        PowerManager.THERMAL_STATUS_EMERGENCY,
+                        PowerManager.THERMAL_STATUS_SHUTDOWN -> ThermalLevel.CRITICAL
+                        else -> ThermalLevel.NORMAL
+                    }
+                } else {
+                    when {
+                        tempC >= 48f -> ThermalLevel.CRITICAL
+                        tempC >= 44f -> ThermalLevel.SEVERE
+                        tempC >= 40f -> ThermalLevel.MODERATE
+                        tempC >= 37f -> ThermalLevel.LIGHT
+                        else -> ThermalLevel.NORMAL
+                    }
+                }
+            }.getOrDefault(ThermalLevel.NORMAL)
+
+            return DeviceHealthState(
+                hasBattery = hasBattery,
+                batteryPercent = batteryPct,
+                isCharging = isCharging,
+                batteryTempC = tempC,
+                thermalLevel = thermal,
+                guardPauseReason = guardPauseReason,
+                recovery = recovery
+            )
+        }
+
+        fun publishDeviceHealth(context: Context, recovery: CrashRecoveryStats) {
+            _deviceHealth.value = readDeviceHealthSnapshot(
+                context = context,
+                guardPauseReason = _state.value.guardPauseReason,
+                recovery = recovery
+            )
+        }
+
+        fun tlsCertFile(context: Context): File = File(File(context.filesDir, "tls"), "server.crt")
+
+        fun getTlsCertInfo(context: Context): TlsCertInfo = runCatching {
+            val raw = Mobile.getTLSCertInfo(context.filesDir.absolutePath)
+            if (raw.isBlank()) TlsCertInfo()
+            else AtlasJson.decodeFromString(TlsCertInfo.serializer(), raw)
+        }.getOrDefault(TlsCertInfo())
+
+        fun regenerateTlsCert(context: Context, extraIpsCsv: String = ""): TlsCertInfo {
+            val raw = Mobile.regenerateTLSCert(context.filesDir.absolutePath, extraIpsCsv)
+            return AtlasJson.decodeFromString(TlsCertInfo.serializer(), raw)
+        }
+
+        fun importTlsCert(context: Context, certPem: String, keyPem: String): TlsCertInfo {
+            val raw = Mobile.importTLSCert(context.filesDir.absolutePath, certPem, keyPem)
+            return AtlasJson.decodeFromString(TlsCertInfo.serializer(), raw)
+        }
+
+        fun getTlsCertPem(context: Context): String =
+            Mobile.getTLSCertPEM(context.filesDir.absolutePath)
+
+        fun setExtraMediaDir(dir: String) {
+            runCatching { Mobile.setExtraMediaDir(dir.trim()) }
+        }
+
+        fun listLocalMedia(context: Context): List<LocalMediaItem> = runCatching {
+            val raw = Mobile.listLocalMedia(context.filesDir.absolutePath)
+            if (raw.isBlank()) emptyList()
+            else AtlasJson.decodeFromString(localMediaListSerializer, raw)
+        }.getOrDefault(emptyList())
+
+        fun importLocalMediaStream(context: Context, rawFileName: String, input: InputStream): String {
+            val safeName = sanitizeLocalMediaFilename(rawFileName)
+            require(safeName.isNotBlank() && isSupportedMediaFilename(safeName)) {
+                "Unsupported media file: $rawFileName"
+            }
+            val mediaDir = File(context.filesDir, "media").apply { mkdirs() }
+            val target = File(mediaDir, safeName)
+            val tmp = File.createTempFile(".import-", ".tmp", mediaDir)
+            try {
+                tmp.outputStream().use { out ->
+                    val copied = input.copyTo(out, bufferSize = 64 * 1024)
+                    require(copied > 0L) { "Empty file: $safeName" }
+                }
+                if (target.exists()) target.delete()
+                check(tmp.renameTo(target)) { "Failed to save $safeName" }
+                runCatching { Mobile.appendLog("[SERVICE] Imported local media file: $safeName") }
+                return safeName
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
+        }
+
+        fun deleteLocalMedia(context: Context, id: String) {
+            Mobile.deleteLocalMedia(context.filesDir.absolutePath, id)
+        }
+
+        fun listRadioStations(context: Context): List<RadioStationItem> = runCatching {
+            val raw = Mobile.listRadioStations(context.filesDir.absolutePath)
+            if (raw.isBlank()) emptyList()
+            else AtlasJson.decodeFromString(radioListSerializer, raw)
+        }.getOrDefault(emptyList())
+
+        fun addRadioStation(
+            context: Context,
+            name: String,
+            streamUrl: String,
+            genre: String,
+            country: String
+        ): RadioStationItem {
+            val raw = Mobile.addRadioStation(
+                context.filesDir.absolutePath,
+                name.trim(),
+                streamUrl.trim(),
+                genre.trim(),
+                country.trim()
+            )
+            return AtlasJson.decodeFromString(RadioStationItem.serializer(), raw)
+        }
+
+        fun setRadioStationEnabled(context: Context, id: String, enabled: Boolean) {
+            Mobile.setRadioStationEnabled(context.filesDir.absolutePath, id, enabled)
+        }
+
+        fun deleteRadioStation(context: Context, id: String) {
+            Mobile.deleteRadioStation(context.filesDir.absolutePath, id)
+        }
     }
 }

@@ -13,6 +13,8 @@ import (
 
 	"anthology-dav/auth"
 	"anthology-dav/config"
+	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -21,6 +23,13 @@ import (
 func setupTestServer(t *testing.T, multiUser bool) (*config.Config, *auth.Database, *Handler, http.Handler) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
+	live.SetDataDir(tmpDir)
+	_ = live.SetExtraSourcesConfig(live.ExtraSourcesConfig{
+		IncludeNewChannels: true,
+		EnabledBuiltins:    []string{},
+		CustomSources:      []live.ExtraSource{},
+	})
+	_ = live.SetChannelPrefs(map[string]live.ChannelPref{})
 
 	cfg := &config.Config{
 		Host:              "127.0.0.1",
@@ -43,6 +52,9 @@ func setupTestServer(t *testing.T, multiUser bool) (*config.Config, *auth.Databa
 		if err != nil {
 			t.Fatalf("InitDB error: %v", err)
 		}
+		t.Cleanup(func() {
+			_ = db.Close()
+		})
 	}
 
 	cache := vfs.NewMemoryCache()
@@ -304,4 +316,192 @@ func TestLiveTVEndpoints(t *testing.T) {
 		t.Fatalf("Expected rewritten HLS playlist, got: %s", wLive.Body.String())
 	}
 }
+
+func TestTier2LivePrefsAndBackupAPI(t *testing.T) {
+	_, _, _, mux := setupTestServer(t, false)
+
+	// 1. Favorite & rename TRT 1, hide ATV
+	reqFav := httptest.NewRequest("PUT", "/api/live/prefs/tv%3ATRT1.tr", strings.NewReader(`{"favorite":true,"custom_name":"TRT 1 Ana"}`))
+	wFav := httptest.NewRecorder()
+	mux.ServeHTTP(wFav, reqFav)
+	if wFav.Code != http.StatusOK {
+		t.Fatalf("PUT /api/live/prefs failed (%d): %s", wFav.Code, wFav.Body.String())
+	}
+
+	reqHide := httptest.NewRequest("PUT", "/api/live/prefs/tv%3AATV.tr", strings.NewReader(`{"hidden":true}`))
+	wHide := httptest.NewRecorder()
+	mux.ServeHTTP(wHide, reqHide)
+	if wHide.Code != http.StatusOK {
+		t.Fatalf("PUT hide failed (%d): %s", wHide.Code, wHide.Body.String())
+	}
+
+	// 2. /live.m3u should list renamed TRT 1 first in Favorites group and omit ATV
+	reqM3U := httptest.NewRequest("GET", "/live.m3u", nil)
+	reqM3U.Host = "127.0.0.1:8085"
+	wM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wM3U, reqM3U)
+	m3u := wM3U.Body.String()
+	if !strings.Contains(m3u, `group-title="★ Favoriler",TRT 1 Ana`) {
+		t.Fatalf("expected renamed favorite TRT 1 in /live.m3u, got head: %s", m3u[:min(len(m3u), 400)])
+	}
+	if strings.Contains(m3u, "/live/stream?id=tv%3AATV.tr") {
+		t.Fatalf("expected hidden ATV channel omitted from /live.m3u")
+	}
+
+	// 3. Export backup JSON & verify channel_prefs included
+	reqExp := httptest.NewRequest("GET", "/api/backup?download=1", nil)
+	wExp := httptest.NewRecorder()
+	mux.ServeHTTP(wExp, reqExp)
+	if wExp.Code != http.StatusOK || !strings.Contains(wExp.Header().Get("Content-Disposition"), "atlas-server-backup-") {
+		t.Fatalf("GET /api/backup failed (%d, cd=%q)", wExp.Code, wExp.Header().Get("Content-Disposition"))
+	}
+	backupRaw := wExp.Body.String()
+	if !strings.Contains(backupRaw, "TRT 1 Ana") {
+		t.Fatalf("expected TRT 1 Ana override in exported backup")
+	}
+
+	// 4. Reset prefs via bulk endpoint, then restore from backup JSON
+	reqReset := httptest.NewRequest("POST", "/api/live/prefs/bulk", strings.NewReader(`{"action":"reset_all"}`))
+	wReset := httptest.NewRecorder()
+	mux.ServeHTTP(wReset, reqReset)
+	if wReset.Code != http.StatusOK {
+		t.Fatalf("bulk reset failed: %d", wReset.Code)
+	}
+	if s := live.GetChannelPrefsSummary(); s.TotalOverrides != 0 {
+		t.Fatalf("expected 0 overrides after reset, got %+v", s)
+	}
+
+	reqRes := httptest.NewRequest("POST", "/api/backup/restore", strings.NewReader(backupRaw))
+	wRes := httptest.NewRecorder()
+	mux.ServeHTTP(wRes, reqRes)
+	if wRes.Code != http.StatusOK {
+		t.Fatalf("POST /api/backup/restore failed (%d): %s", wRes.Code, wRes.Body.String())
+	}
+	if s := live.GetChannelPrefsSummary(); s.FavoriteCount != 1 || s.HiddenCount != 1 {
+		t.Fatalf("expected restored prefs (1 fav, 1 hidden), got %+v", s)
+	}
+}
+
+func TestTier3UIPrefsSyncAPI(t *testing.T) {
+	_, _, _, mux := setupTestServer(t, false)
+	defer SetDefaultUIPrefs("dark", "coral", "tr")
+
+	SetDefaultUIPrefs("light", "forest", "en")
+
+	reqGet := httptest.NewRequest("GET", "/api/ui-prefs", nil)
+	wGet := httptest.NewRecorder()
+	mux.ServeHTTP(wGet, reqGet)
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("GET /api/ui-prefs failed (%d): %s", wGet.Code, wGet.Body.String())
+	}
+	var got struct {
+		Status string  `json:"status"`
+		Prefs  UIPrefs `json:"prefs"`
+	}
+	if err := json.Unmarshal(wGet.Body.Bytes(), &got); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if got.Prefs.Theme != "light" || got.Prefs.Palette != "forest" || got.Prefs.Lang != "en" {
+		t.Fatalf("unexpected ui prefs: %+v", got.Prefs)
+	}
+
+	// PUT sanitizes unknown values safely
+	reqPut := httptest.NewRequest("PUT", "/api/ui-prefs", strings.NewReader(`{"theme":"dark","palette":"violet","lang":"en-US"}`))
+	wPut := httptest.NewRecorder()
+	mux.ServeHTTP(wPut, reqPut)
+	if wPut.Code != http.StatusOK {
+		t.Fatalf("PUT /api/ui-prefs failed (%d): %s", wPut.Code, wPut.Body.String())
+	}
+	if p := GetDefaultUIPrefs(); p.Theme != "dark" || p.Palette != "violet" || p.Lang != "en" {
+		t.Fatalf("unexpected updated prefs: %+v", p)
+	}
+
+	reqBad := httptest.NewRequest("PUT", "/api/ui-prefs", strings.NewReader(`{"theme":"neon","palette":"invalid","lang":"de"}`))
+	wBad := httptest.NewRecorder()
+	mux.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusOK {
+		t.Fatalf("expected sanitized 200 on unknown values, got %d", wBad.Code)
+	}
+	if p := GetDefaultUIPrefs(); p.Theme != "dark" || p.Palette != "coral" || p.Lang != "tr" {
+		t.Fatalf("expected fallback defaults (dark/coral/tr), got %+v", p)
+	}
+
+	// /api/status also embeds ui_prefs
+	reqSt := httptest.NewRequest("GET", "/api/status", nil)
+	wSt := httptest.NewRecorder()
+	mux.ServeHTTP(wSt, reqSt)
+	if wSt.Code != http.StatusOK || !strings.Contains(wSt.Body.String(), `"ui_prefs"`) {
+		t.Fatalf("expected ui_prefs inside /api/status (%d)", wSt.Code)
+	}
+}
+
+func TestTier4MediaRadioAndHTTPSBaseURL(t *testing.T) {
+	cfg, _, h, _ := setupTestServer(t, false)
+	tmp := filepath.Dir(cfg.LibraryPath)
+	media.SetDataDir(tmp)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", h.HandleAPI)
+	mux.HandleFunc("/media.m3u", h.HandleMediaM3U)
+	mux.HandleFunc("/media/file/", h.HandleMediaFile)
+	mux.HandleFunc("/radio.m3u", h.HandleRadioM3U)
+
+	// Upload a local audio file via raw body + X-File-Name
+	reqUp := httptest.NewRequest(http.MethodPost, "/api/media/upload", strings.NewReader("FAKE-MP3-CONTENT-1234567890"))
+	reqUp.Header.Set("X-File-Name", "track 01.mp3")
+	wUp := httptest.NewRecorder()
+	mux.ServeHTTP(wUp, reqUp)
+	if wUp.Code != http.StatusCreated {
+		t.Fatalf("upload failed (%d): %s", wUp.Code, wUp.Body.String())
+	}
+	var upResp struct {
+		Item media.Item `json:"item"`
+	}
+	if err := json.Unmarshal(wUp.Body.Bytes(), &upResp); err != nil || upResp.Item.ID == "" {
+		t.Fatalf("invalid upload response: %s", wUp.Body.String())
+	}
+
+	// Verify HTTP Range serving on /media/file/{id}
+	reqRange := httptest.NewRequest(http.MethodGet, "/media/file/"+upResp.Item.ID+"/track%2001.mp3", nil)
+	reqRange.Header.Set("Range", "bytes=0-7")
+	wRange := httptest.NewRecorder()
+	mux.ServeHTTP(wRange, reqRange)
+	if wRange.Code != http.StatusPartialContent || wRange.Body.String() != "FAKE-MP3" {
+		t.Fatalf("expected 206 'FAKE-MP3', got %d %q", wRange.Code, wRange.Body.String())
+	}
+
+	// Verify HTTPS scheme propagates into /media.m3u when TLSEnabled is true
+	cfg.TLSEnabled = true
+	reqM3U := httptest.NewRequest(http.MethodGet, "https://192.168.1.44:8085/media.m3u", nil)
+	reqM3U.Host = "192.168.1.44:8085"
+	wM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wM3U, reqM3U)
+	if wM3U.Code != http.StatusOK || !strings.Contains(wM3U.Body.String(), "https://192.168.1.44:8085/media/file/") {
+		t.Fatalf("expected https URL in media.m3u (%d):\n%s", wM3U.Code, wM3U.Body.String())
+	}
+
+	// Add + list + M3U + delete internet radio station
+	reqAdd := httptest.NewRequest(http.MethodPost, "/api/radio", strings.NewReader(`{"name":"Jazz FM Test","url":"https://example.org/jazz.aac","genre":"Jazz","country":"BG"}`))
+	wAdd := httptest.NewRecorder()
+	mux.ServeHTTP(wAdd, reqAdd)
+	if wAdd.Code != http.StatusCreated {
+		t.Fatalf("POST /api/radio failed (%d): %s", wAdd.Code, wAdd.Body.String())
+	}
+	reqRM3U := httptest.NewRequest(http.MethodGet, "/radio.m3u", nil)
+	wRM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wRM3U, reqRM3U)
+	if wRM3U.Code != http.StatusOK || !strings.Contains(wRM3U.Body.String(), "https://example.org/jazz.aac") {
+		t.Fatalf("expected custom station in /radio.m3u:\n%s", wRM3U.Body.String())
+	}
+
+	// Status reports v1.1.0 and Tier 4 counters
+	reqSt := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	wSt := httptest.NewRecorder()
+	mux.ServeHTTP(wSt, reqSt)
+	body := wSt.Body.String()
+	if !strings.Contains(body, `"version":"1.1.0"`) || !strings.Contains(body, `"tls_enabled":true`) || !strings.Contains(body, `"local_media_count":1`) {
+		t.Fatalf("unexpected /api/status body: %s", body)
+	}
+}
+
 

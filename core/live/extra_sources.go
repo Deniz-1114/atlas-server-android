@@ -34,11 +34,15 @@ type ExtraSource struct {
 	Enabled  bool   `json:"enabled"`
 }
 
-// ExtraSourcesConfig controls how additional M3U playlists are fetched and merged into the live catalog.
+// ExtraSourcesConfig controls how additional M3U playlists, regional EPG feeds, and auto-refresh are configured.
 type ExtraSourcesConfig struct {
 	IncludeNewChannels bool          `json:"include_new_channels"`
 	EnabledBuiltins    []string      `json:"enabled_builtins"`
 	CustomSources      []ExtraSource `json:"custom_sources"`
+	EnabledEPGRegions  []string      `json:"enabled_epg_regions,omitempty"`
+	CustomEPGURLs      []string      `json:"custom_epg_urls,omitempty"`
+	AutoRefreshHours   int           `json:"auto_refresh_hours,omitempty"`
+	AutoHealthCheck    bool          `json:"auto_health_check,omitempty"`
 }
 
 // SourceMergeResult reports the outcome of loading and merging a single extra playlist.
@@ -130,6 +134,10 @@ func DefaultExtraSourcesConfig() ExtraSourcesConfig {
 		IncludeNewChannels: true,
 		EnabledBuiltins:    enabled,
 		CustomSources:      []ExtraSource{},
+		EnabledEPGRegions:  []string{},
+		CustomEPGURLs:      []string{},
+		AutoRefreshHours:   12,
+		AutoHealthCheck:    false,
 	}
 }
 
@@ -209,6 +217,8 @@ func SetDataDir(dir string) {
 	extraMu.Unlock()
 
 	loadStreamHealthFromDisk(clean)
+	loadChannelPrefsFromDisk(clean)
+	notifySchedulerConfigChanged()
 }
 
 // GetExtraSourcesConfig returns the current extra-playlist configuration.
@@ -239,6 +249,7 @@ func SetExtraSourcesConfig(cfg ExtraSourcesConfig) error {
 	}
 
 	InvalidateCatalogCache()
+	notifySchedulerConfigChanged()
 	return nil
 }
 
@@ -377,9 +388,15 @@ func cloneExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
 		IncludeNewChannels: cfg.IncludeNewChannels,
 		EnabledBuiltins:    make([]string, len(cfg.EnabledBuiltins)),
 		CustomSources:      make([]ExtraSource, len(cfg.CustomSources)),
+		EnabledEPGRegions:  make([]string, len(cfg.EnabledEPGRegions)),
+		CustomEPGURLs:      make([]string, len(cfg.CustomEPGURLs)),
+		AutoRefreshHours:   NormalizeAutoRefreshHours(cfg.AutoRefreshHours),
+		AutoHealthCheck:    cfg.AutoHealthCheck,
 	}
 	copy(out.EnabledBuiltins, cfg.EnabledBuiltins)
 	copy(out.CustomSources, cfg.CustomSources)
+	copy(out.EnabledEPGRegions, cfg.EnabledEPGRegions)
+	copy(out.CustomEPGURLs, cfg.CustomEPGURLs)
 	return out
 }
 
@@ -442,10 +459,35 @@ func sanitizeExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
 		customs = append(customs, src)
 	}
 
+	seenEPGRegion := make(map[string]bool)
+	epgRegions := make([]string, 0, len(cfg.EnabledEPGRegions))
+	for _, r := range cfg.EnabledEPGRegions {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if (r == "az" || r == "bg" || r == "cy") && !seenEPGRegion[r] {
+			seenEPGRegion[r] = true
+			epgRegions = append(epgRegions, r)
+		}
+	}
+
+	seenEPGURL := make(map[string]bool)
+	customEPG := make([]string, 0, len(cfg.CustomEPGURLs))
+	for _, rawU := range cfg.CustomEPGURLs {
+		u := strings.TrimSpace(rawU)
+		low := strings.ToLower(u)
+		if isValidHTTPURL(u) && !seenEPGURL[low] {
+			seenEPGURL[low] = true
+			customEPG = append(customEPG, u)
+		}
+	}
+
 	return ExtraSourcesConfig{
 		IncludeNewChannels: cfg.IncludeNewChannels,
 		EnabledBuiltins:    enabled,
 		CustomSources:      customs,
+		EnabledEPGRegions:  epgRegions,
+		CustomEPGURLs:      customEPG,
+		AutoRefreshHours:   NormalizeAutoRefreshHours(cfg.AutoRefreshHours),
+		AutoHealthCheck:    cfg.AutoHealthCheck,
 	}
 }
 

@@ -13,12 +13,15 @@ import (
 	"sync"
 	"time"
 
+	"anthology-dav/auth"
 	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/server"
+	"anthology-dav/web"
 )
 
 const (
-	maxLogLines     = 250
+	maxLogLines     = 2000
 	maxLogLineBytes = 2048
 )
 
@@ -83,11 +86,16 @@ func (b *logRingBuffer) Clear() {
 }
 
 var (
-	mu        sync.Mutex
-	instance  *server.Instance
-	startedAt time.Time
-	logOnce   sync.Once
-	logBuf    = &logRingBuffer{}
+	mu            sync.Mutex
+	instance      *server.Instance
+	startedAt     time.Time
+	ipAllowlist   string
+	authRateLimit = true
+	adminToken    string
+	tlsEnabled    bool
+	extraMediaDir string
+	logOnce       sync.Once
+	logBuf        = &logRingBuffer{}
 )
 
 func ensureLogHook() {
@@ -121,7 +129,11 @@ func StartServerWithAuth(dataDir string, host string, port int64, username strin
 	}
 	pubURL := ""
 	if host == "127.0.0.1" || host == "localhost" {
-		pubURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+		scheme := "http"
+		if tlsEnabled {
+			scheme = "https"
+		}
+		pubURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
 	}
 
 	inst, err := server.Start(server.Options{
@@ -131,6 +143,11 @@ func StartServerWithAuth(dataDir string, host string, port int64, username strin
 		PublicURL:      pubURL,
 		AccessUsername: username,
 		AccessPassword: password,
+		AdminToken:     adminToken,
+		IPAllowlist:    ipAllowlist,
+		AuthRateLimit:  authRateLimit,
+		TLSEnabled:     tlsEnabled,
+		ExtraMediaDir:  extraMediaDir,
 	})
 	if err != nil {
 		log.Printf("[ERR] Failed to start server on %s:%d: %v", host, port, err)
@@ -303,4 +320,255 @@ func GetStreamHealthSummary() string {
 		return "{}"
 	}
 	return string(raw)
+}
+
+// RefreshEPG forces a reload of active XMLTV EPG feeds (TR + matched/enabled AZ/BG/CY + custom URLs) and returns JSON status.
+func RefreshEPG(dataDir string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+		live.SetEPGCacheDir(dataDir + "/epg")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	st := live.RefreshEPG(ctx)
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetEPGStatus returns the current XMLTV EPG status encoded as JSON.
+func GetEPGStatus() string {
+	st := live.GetEPGStatus()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetSchedulerStatus returns the background auto-refresh scheduler status encoded as JSON.
+func GetSchedulerStatus() string {
+	st := live.GetSchedulerStatus()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetChannelPrefsSummary returns counts of hidden, favorite, renamed, and regrouped channels as JSON.
+func GetChannelPrefsSummary(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	st := live.GetChannelPrefsSummary()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ExportBackupJSON exports persistent server state (extra_sources, channel_prefs, local .m3u files, library, watchlist) as JSON.
+func ExportBackupJSON(dataDir string) (string, error) {
+	bundle, err := live.ExportBackupBundle(dataDir)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// ImportBackupJSON validates and restores a ServerBackupBundle JSON string into dataDir and returns a summary JSON string.
+func ImportBackupJSON(dataDir, bundleJSON string) (string, error) {
+	ensureLogHook()
+	var bundle live.ServerBackupBundle
+	if err := json.Unmarshal([]byte(bundleJSON), &bundle); err != nil {
+		return "", err
+	}
+	summary, err := live.ImportBackupBundle(dataDir, bundle)
+	if err != nil {
+		return "", err
+	}
+	if summary.RadioStationsRestored {
+		media.SetDataDir(dataDir)
+		media.ReloadRadioState()
+	}
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}
+
+// SetLANSecurityConfig validates and stores the optional LAN IP/CIDR allowlist and Basic Auth rate-limit flag.
+// Changes take effect on the next StartServerWithAuth / restart.
+func SetLANSecurityConfig(allowlist string, rateLimit bool) error {
+	if _, err := auth.ParseIPAllowlist(allowlist); err != nil {
+		return err
+	}
+	mu.Lock()
+	ipAllowlist = strings.TrimSpace(allowlist)
+	authRateLimit = rateLimit
+	mu.Unlock()
+	return nil
+}
+
+// SetUIPrefs live-syncs the Android app's theme ("dark"|"light"), palette ("coral"|"ocean"|"forest"|"violet"),
+// and default language ("tr"|"en") to the embedded Web UI without restarting the server.
+func SetUIPrefs(themeMode string, colorPalette string, language string) {
+	web.SetDefaultUIPrefs(themeMode, colorPalette, language)
+}
+
+// SetAdminToken sets the optional admin API token required on mutating API and WebDAV requests
+// from non-loopback clients (pass empty string to disable). Takes effect on next server start/restart.
+func SetAdminToken(token string) {
+	mu.Lock()
+	adminToken = strings.TrimSpace(token)
+	mu.Unlock()
+}
+
+// SetTLSConfig enables or disables optional HTTPS/TLS for the next server start/restart.
+func SetTLSConfig(enabled bool) {
+	mu.Lock()
+	tlsEnabled = enabled
+	mu.Unlock()
+}
+
+// SetExtraMediaDir configures an optional read-only extra directory scanned for local audio/video files.
+func SetExtraMediaDir(dir string) {
+	clean := strings.TrimSpace(dir)
+	mu.Lock()
+	extraMediaDir = clean
+	mu.Unlock()
+	media.SetExtraMediaDir(clean)
+}
+
+// GetTLSCertInfo returns JSON metadata about the current TLS certificate inside <dataDir>/tls/.
+func GetTLSCertInfo(dataDir string) string {
+	info := server.GetTLSCertInfo(dataDir)
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// RegenerateTLSCert generates a fresh self-signed ECDSA P-256 certificate covering loopback
+// plus detected LAN/Tailscale IPs and any optional comma-separated extraIPs.
+func RegenerateTLSCert(dataDir string, extraIPsCSV string) (string, error) {
+	ensureLogHook()
+	var extras []string
+	for _, tok := range strings.Split(extraIPsCSV, ",") {
+		if t := strings.TrimSpace(tok); t != "" {
+			extras = append(extras, t)
+		}
+	}
+	_, info, err := server.RegenerateSelfSignedCert(dataDir, extras)
+	if err != nil {
+		return "", err
+	}
+	log.Printf("[TLS] Regenerated self-signed certificate (SHA-256 %s, %d SANs)", info.FingerprintSHA256, len(info.SANs))
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}
+
+// ImportTLSCert validates and stores a custom PEM certificate and private key pair.
+func ImportTLSCert(dataDir string, certPEM string, keyPEM string) (string, error) {
+	ensureLogHook()
+	info, err := server.ImportCustomTLSCert(dataDir, certPEM, keyPEM)
+	if err != nil {
+		return "", err
+	}
+	log.Printf("[TLS] Imported custom TLS certificate (SHA-256 %s)", info.FingerprintSHA256)
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}
+
+// GetTLSCertPEM returns the public PEM certificate (never the private key) for exporting/trusting.
+func GetTLSCertPEM(dataDir string) (string, error) {
+	return server.ReadTLSCertPEM(dataDir)
+}
+
+// ListLocalMedia returns a JSON array of indexed local audio and video files.
+func ListLocalMedia(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	items := media.ListItems("")
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+// DeleteLocalMedia removes a managed media file inside <dataDir>/media by its item ID.
+func DeleteLocalMedia(dataDir string, id string) error {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	return media.DeleteManagedItem(id)
+}
+
+// ListRadioStations returns a JSON array of built-in and custom internet radio stations.
+func ListRadioStations(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	stations := media.ListRadioStations()
+	raw, err := json.Marshal(stations)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+// AddRadioStation validates and persists a custom internet radio stream, returning its JSON object.
+func AddRadioStation(dataDir string, name string, streamURL string, genre string, country string) (string, error) {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	st, err := media.AddCustomRadioStation(name, streamURL, genre, country, "")
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}
+
+// SetRadioStationEnabled enables or disables a built-in or custom internet radio station.
+func SetRadioStationEnabled(dataDir string, id string, enabled bool) error {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	_, err := media.UpdateRadioStation(id, &enabled, "", "", "", "")
+	return err
+}
+
+// DeleteRadioStation removes a user-added internet radio station.
+func DeleteRadioStation(dataDir string, id string) error {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	return media.DeleteCustomRadioStation(id)
 }
