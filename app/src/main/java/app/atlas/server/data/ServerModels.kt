@@ -28,6 +28,49 @@ fun isValidLanCredentials(username: String, password: String): Boolean =
         password.length in 8..128 &&
         password.none { it.isISOControl() }
 
+fun isValidAdminToken(token: String): Boolean {
+    val t = token.trim()
+    return t.length in 12..128 && t.none { it.isISOControl() || it.isWhitespace() }
+}
+
+fun sanitizeMdnsServiceName(raw: String): String {
+    val cleaned = raw.trim()
+        .map { ch -> if (ch.code in 32..126 && ch != '.') ch else ' ' }
+        .joinToString("")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .take(63)
+    return cleaned.ifBlank { "Atlas Server" }
+}
+
+fun formatFileSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe < 1024L -> "$safe B"
+        safe < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
+        safe < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+        else -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+val SUPPORTED_MEDIA_EXTENSIONS: Set<String> = setOf(
+    "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "weba",
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "ts"
+)
+
+fun isSupportedMediaFilename(filename: String): Boolean {
+    val ext = filename.trim().substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return ext in SUPPORTED_MEDIA_EXTENSIONS
+}
+
+fun sanitizeLocalMediaFilename(raw: String): String {
+    val base = raw.replace('\\', '/').substringAfterLast('/').trim()
+    val safe = base.map { ch ->
+        if (ch.code < 32 || ch.code == 127 || ch in "/\\:*?\"<>|") '_' else ch
+    }.joinToString("").trim()
+    return safe.replace("..", "_")
+}
+
 fun generateSecurePassword(length: Int = 16): String {
     val safeLen = length.coerceIn(12, 64)
     val rng = SecureRandom()
@@ -223,7 +266,17 @@ data class AndroidBackupSettings(
     @SerialName("color_palette") val colorPalette: String = "coral",
     @SerialName("credentials_included") val credentialsIncluded: Boolean = false,
     @SerialName("lan_ip_allowlist") val lanIpAllowlist: String = "",
-    @SerialName("auth_rate_limit_enabled") val authRateLimitEnabled: Boolean = true
+    @SerialName("auth_rate_limit_enabled") val authRateLimitEnabled: Boolean = true,
+    @SerialName("admin_token_enabled") val adminTokenEnabled: Boolean = false,
+    @SerialName("admin_token") val adminToken: String = "",
+    @SerialName("mdns_enabled") val mdnsEnabled: Boolean = true,
+    @SerialName("mdns_service_name") val mdnsServiceName: String = "Atlas Server",
+    @SerialName("tls_enabled") val tlsEnabled: Boolean = false,
+    @SerialName("thermal_guard_enabled") val thermalGuardEnabled: Boolean = false,
+    @SerialName("max_battery_temp_c") val maxBatteryTempC: Int = 45,
+    @SerialName("low_battery_guard_enabled") val lowBatteryGuardEnabled: Boolean = false,
+    @SerialName("min_battery_percent") val minBatteryPercent: Int = 15,
+    @SerialName("extra_media_dir") val extraMediaDir: String = ""
 )
 
 @Serializable
@@ -235,9 +288,142 @@ data class BackupRestoreSummary(
     @SerialName("custom_epg_urls") val customEpgUrls: Int = 0,
     @SerialName("library_restored") val libraryRestored: Boolean = false,
     @SerialName("watchlist_restored") val watchlistRestored: Boolean = false,
+    @SerialName("radio_stations_restored") val radioStationsRestored: Boolean = false,
     @SerialName("has_android_settings") val hasAndroidSettings: Boolean = false,
     @SerialName("auto_refresh_hours") val autoRefreshHours: Int = 0
 )
+
+@Serializable
+data class TlsCertInfo(
+    val exists: Boolean = false,
+    val custom: Boolean = false,
+    val subject: String = "",
+    @SerialName("fingerprint_sha256") val fingerprintSha256: String = "",
+    @SerialName("not_before") val notBefore: Long = 0L,
+    @SerialName("not_after") val notAfter: Long = 0L,
+    val expired: Boolean = false,
+    val sans: List<String> = emptyList(),
+    @SerialName("cert_path") val certPath: String = ""
+)
+
+@Serializable
+data class LocalMediaItem(
+    val id: String = "",
+    val name: String = "",
+    val kind: String = "audio",
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    val mime: String = "",
+    @SerialName("mod_time") val modTime: Long = 0L,
+    val folder: String = "Local",
+    val deletable: Boolean = true,
+    val url: String = ""
+)
+
+@Serializable
+data class RadioStationItem(
+    val id: String = "",
+    val name: String = "",
+    val genre: String = "",
+    val country: String = "",
+    val url: String = "",
+    val logo: String = "",
+    val builtin: Boolean = false,
+    val enabled: Boolean = true
+)
+
+enum class ThermalLevel(val severity: Int) {
+    NORMAL(0),
+    LIGHT(1),
+    MODERATE(2),
+    SEVERE(3),
+    CRITICAL(4)
+}
+
+enum class GuardPauseReason {
+    LOW_BATTERY,
+    OVERHEAT
+}
+
+enum class GuardDecision {
+    NONE,
+    PAUSE_LOW_BATTERY,
+    PAUSE_OVERHEAT,
+    RESUME
+}
+
+data class CrashRecoveryStats(
+    val totalStarts: Int = 0,
+    val crashRecoveryCount: Int = 0,
+    val lastStartAt: Long = 0L,
+    val lastRecoveryAt: Long = 0L,
+    val lastRecoveryReason: String = "",
+    val lastGuardPauseAt: Long = 0L
+)
+
+data class DeviceHealthState(
+    val hasBattery: Boolean = false,
+    val batteryPercent: Int = -1,
+    val isCharging: Boolean = false,
+    val batteryTempC: Float = -1f,
+    val thermalLevel: ThermalLevel = ThermalLevel.NORMAL,
+    val guardPauseReason: GuardPauseReason? = null,
+    val recovery: CrashRecoveryStats = CrashRecoveryStats()
+)
+
+val MIN_BATTERY_OPTIONS: List<Int> = listOf(10, 15, 20, 25, 30)
+val MAX_TEMP_OPTIONS: List<Int> = listOf(40, 42, 45, 48, 50)
+
+/**
+ * Pure hysteresis evaluation for the optional thermal and low-battery guard.
+ * Battery-less devices (e.g. Android TV boxes with hasBattery=false) never trigger low-battery pause.
+ */
+fun evaluateDeviceGuard(
+    isRunning: Boolean,
+    currentPauseReason: GuardPauseReason?,
+    hasBattery: Boolean,
+    batteryPercent: Int,
+    isCharging: Boolean,
+    batteryTempC: Float,
+    thermalLevel: ThermalLevel,
+    thermalGuardEnabled: Boolean,
+    maxBatteryTempC: Int,
+    lowBatteryGuardEnabled: Boolean,
+    minBatteryPercent: Int
+): GuardDecision {
+    val safeMaxTemp = maxBatteryTempC.coerceIn(38, 55)
+    val safeMinBatt = minBatteryPercent.coerceIn(5, 50)
+
+    val overheatHit = thermalGuardEnabled && (
+        thermalLevel.severity >= ThermalLevel.SEVERE.severity ||
+            (batteryTempC > 0f && batteryTempC >= safeMaxTemp.toFloat())
+        )
+    val lowBatteryHit = lowBatteryGuardEnabled &&
+        hasBattery &&
+        !isCharging &&
+        batteryPercent in 1..safeMinBatt
+
+    if (currentPauseReason != null) {
+        val thermalSafeToResume = !thermalGuardEnabled || (
+            thermalLevel.severity <= ThermalLevel.MODERATE.severity &&
+                (batteryTempC <= 0f || batteryTempC <= (safeMaxTemp - 4).toFloat())
+            )
+        val batterySafeToResume = !lowBatteryGuardEnabled ||
+            !hasBattery ||
+            isCharging ||
+            batteryPercent >= (safeMinBatt + 5).coerceAtMost(95)
+
+        return if (thermalSafeToResume && batterySafeToResume) {
+            GuardDecision.RESUME
+        } else {
+            GuardDecision.NONE
+        }
+    }
+
+    if (!isRunning) return GuardDecision.NONE
+    if (overheatHit) return GuardDecision.PAUSE_OVERHEAT
+    if (lowBatteryHit) return GuardDecision.PAUSE_LOW_BATTERY
+    return GuardDecision.NONE
+}
 
 @Serializable
 data class SourceMergeResult(
@@ -299,7 +485,17 @@ data class ServerSettings(
     val autoRefreshHours: Int = 12,
     val autoHealthCheck: Boolean = false,
     val lanIpAllowlist: String = "",
-    val authRateLimitEnabled: Boolean = true
+    val authRateLimitEnabled: Boolean = true,
+    val adminTokenEnabled: Boolean = false,
+    val adminToken: String = "",
+    val mdnsEnabled: Boolean = true,
+    val mdnsServiceName: String = "Atlas Server",
+    val tlsEnabled: Boolean = false,
+    val thermalGuardEnabled: Boolean = false,
+    val maxBatteryTempC: Int = 45,
+    val lowBatteryGuardEnabled: Boolean = false,
+    val minBatteryPercent: Int = 15,
+    val extraMediaDir: String = ""
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"
@@ -315,6 +511,15 @@ data class ServerSettings(
 
     val effectivePassword: String
         get() = if (effectiveAuthActive) lanPassword else ""
+
+    val hasValidAdminToken: Boolean
+        get() = isValidAdminToken(adminToken)
+
+    val effectiveAdminTokenActive: Boolean
+        get() = bindLan && adminTokenEnabled && hasValidAdminToken
+
+    val effectiveAdminToken: String
+        get() = if (effectiveAdminTokenActive) adminToken.trim() else ""
 
     fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
         includeNewChannels = includeNewExtraChannels,
@@ -339,7 +544,17 @@ data class ServerSettings(
         colorPalette = colorPalette,
         credentialsIncluded = includeCredentials,
         lanIpAllowlist = lanIpAllowlist,
-        authRateLimitEnabled = authRateLimitEnabled
+        authRateLimitEnabled = authRateLimitEnabled,
+        adminTokenEnabled = if (includeCredentials) adminTokenEnabled else false,
+        adminToken = if (includeCredentials) adminToken else "",
+        mdnsEnabled = mdnsEnabled,
+        mdnsServiceName = sanitizeMdnsServiceName(mdnsServiceName),
+        tlsEnabled = tlsEnabled,
+        thermalGuardEnabled = thermalGuardEnabled,
+        maxBatteryTempC = maxBatteryTempC,
+        lowBatteryGuardEnabled = lowBatteryGuardEnabled,
+        minBatteryPercent = minBatteryPercent,
+        extraMediaDir = extraMediaDir
     )
 }
 
@@ -373,10 +588,13 @@ fun filterServerLogLines(
                     line.contains("[EXTRA]", ignoreCase = true) ||
                     line.contains("[HEALTH]", ignoreCase = true)
             LogFilterCategory.AUTH ->
-                line.contains("[AUTH]", ignoreCase = true)
+                line.contains("[AUTH]", ignoreCase = true) ||
+                    line.contains("[TLS]", ignoreCase = true)
             LogFilterCategory.SCHED ->
                 line.contains("[SCHED]", ignoreCase = true) ||
-                    line.contains("[SERVICE]", ignoreCase = true)
+                    line.contains("[SERVICE]", ignoreCase = true) ||
+                    line.contains("[GUARD]", ignoreCase = true) ||
+                    line.contains("[MDNS]", ignoreCase = true)
         }
         catMatch && (needle.isEmpty() || line.lowercase(Locale.ROOT).contains(needle))
     }
@@ -445,6 +663,7 @@ enum class ServerPhase {
     STOPPED,
     STARTING,
     RUNNING,
+    PAUSED,
     STOPPING,
     ERROR
 }
@@ -456,6 +675,10 @@ data class ServerStatus(
     val baseUrl: String = "",
     val lanUrl: String = "",
     val authActive: Boolean = false,
+    val adminTokenActive: Boolean = false,
+    val tlsActive: Boolean = false,
+    val mdnsRegisteredName: String = "",
+    val guardPauseReason: GuardPauseReason? = null,
     val keepAwakeActive: Boolean = false,
     val networkRevision: Long = 0L,
     val error: String? = null
@@ -463,25 +686,38 @@ data class ServerStatus(
     val isRunning: Boolean
         get() = phase == ServerPhase.RUNNING
 
+    val isPaused: Boolean
+        get() = phase == ServerPhase.PAUSED
+
     val isBusy: Boolean
         get() = phase == ServerPhase.STARTING || phase == ServerPhase.STOPPING
 
     val isLanBound: Boolean
         get() = host == "0.0.0.0"
+
+    val scheme: String
+        get() = if (tlsActive) "https" else "http"
 }
 
 @Serializable
 data class ServerHealth(
     val status: String = "",
+    val version: String = "",
+    @SerialName("tls_enabled") val tlsEnabled: Boolean = false,
+    @SerialName("admin_token_required") val adminTokenRequired: Boolean = false,
     @SerialName("provider_count") val providerCount: Int = 0,
     @SerialName("library_count") val libraryCount: Int = 0,
     @SerialName("live_channels_count") val liveChannelsCount: Int = 0,
     @SerialName("extra_backups_count") val extraBackupsCount: Int = 0,
     @SerialName("extra_channels_count") val extraChannelsCount: Int = 0,
     @SerialName("active_extra_sources_count") val activeExtraSourcesCount: Int = 0,
+    @SerialName("local_media_count") val localMediaCount: Int = 0,
+    @SerialName("radio_stations_count") val radioStationsCount: Int = 0,
     @SerialName("webdav_url") val webdavUrl: String = "",
     @SerialName("playlist_url") val playlistUrl: String = "",
     @SerialName("live_playlist_url") val livePlaylistUrl: String = "",
+    @SerialName("media_playlist_url") val mediaPlaylistUrl: String = "",
+    @SerialName("radio_playlist_url") val radioPlaylistUrl: String = "",
     @SerialName("epg_url") val epgUrl: String = "",
     @SerialName("web_ui_url") val webUiUrl: String = "",
     val lan: LanInfo? = null,
@@ -519,4 +755,6 @@ data class NetworkAddress(
 ) {
     val url: String
         get() = "http://$ip:$port"
+
+    fun urlFor(useHttps: Boolean): String = "${if (useHttps) "https" else "http"}://$ip:$port"
 }

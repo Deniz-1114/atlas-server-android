@@ -27,20 +27,22 @@ type ServerBackupBundle struct {
 	M3UFiles        map[string]string      `json:"m3u_files,omitempty"`
 	LibraryJSON     json.RawMessage        `json:"library_json,omitempty"`
 	WatchlistJSON   json.RawMessage        `json:"watchlist_json,omitempty"`
+	RadioStations   json.RawMessage        `json:"radio_stations,omitempty"`
 	AndroidSettings json.RawMessage        `json:"android_settings,omitempty"`
 }
 
 // BackupRestoreSummary reports counts of restored artifacts from ImportBackupBundle.
 type BackupRestoreSummary struct {
-	BuiltinsEnabled     int  `json:"builtins_enabled"`
-	CustomSources       int  `json:"custom_sources"`
-	M3UFilesRestored    int  `json:"m3u_files_restored"`
-	ChannelPrefsCount   int  `json:"channel_prefs_count"`
-	CustomEPGURLs       int  `json:"custom_epg_urls"`
-	LibraryRestored     bool `json:"library_restored"`
-	WatchlistRestored   bool `json:"watchlist_restored"`
-	HasAndroidSettings  bool `json:"has_android_settings"`
-	AutoRefreshHours    int  `json:"auto_refresh_hours"`
+	BuiltinsEnabled       int  `json:"builtins_enabled"`
+	CustomSources         int  `json:"custom_sources"`
+	M3UFilesRestored      int  `json:"m3u_files_restored"`
+	ChannelPrefsCount     int  `json:"channel_prefs_count"`
+	CustomEPGURLs         int  `json:"custom_epg_urls"`
+	LibraryRestored       bool `json:"library_restored"`
+	WatchlistRestored     bool `json:"watchlist_restored"`
+	RadioStationsRestored bool `json:"radio_stations_restored"`
+	HasAndroidSettings    bool `json:"has_android_settings"`
+	AutoRefreshHours      int  `json:"auto_refresh_hours"`
 }
 
 // ExportBackupBundle gathers persistent server state from dataDir into a portable ServerBackupBundle.
@@ -95,6 +97,9 @@ func ExportBackupBundle(dataDir string) (ServerBackupBundle, error) {
 		}
 		if raw, err := os.ReadFile(filepath.Join(dir, "watchlist.json")); err == nil && json.Valid(raw) {
 			bundle.WatchlistJSON = json.RawMessage(append([]byte(nil), raw...))
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "radio_stations.json")); err == nil && json.Valid(raw) {
+			bundle.RadioStations = json.RawMessage(append([]byte(nil), raw...))
 		}
 	}
 
@@ -200,6 +205,16 @@ func ImportBackupBundle(dataDir string, bundle ServerBackupBundle) (BackupRestor
 			return summary, err
 		}
 		summary.WatchlistRestored = true
+	}
+	if dir != "" && len(bundle.RadioStations) > 0 && string(bundle.RadioStations) != "null" {
+		if !json.Valid(bundle.RadioStations) {
+			return summary, fmt.Errorf("invalid radio_stations in backup")
+		}
+		target := filepath.Join(dir, "radio_stations.json")
+		if err := os.WriteFile(target, bundle.RadioStations, 0644); err != nil {
+			return summary, err
+		}
+		summary.RadioStationsRestored = true
 	}
 
 	summary.HasAndroidSettings = len(bundle.AndroidSettings) > 0 && string(bundle.AndroidSettings) != "null"

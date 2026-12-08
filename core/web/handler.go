@@ -14,6 +14,7 @@ import (
 	"anthology-dav/auth"
 	"anthology-dav/config"
 	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -93,7 +94,7 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Atlas-Token, X-File-Name")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
@@ -168,6 +169,20 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleUIPrefsGet(w, r)
 	case path == "/ui-prefs" && (r.Method == http.MethodPut || r.Method == http.MethodPost):
 		h.handleUIPrefsUpdate(w, r)
+	case path == "/media" && r.Method == http.MethodGet:
+		h.handleMediaList(w, r)
+	case path == "/media/upload" && r.Method == http.MethodPost:
+		h.handleMediaUpload(w, r)
+	case strings.HasPrefix(path, "/media/") && r.Method == http.MethodDelete:
+		h.handleMediaDelete(w, r, strings.TrimPrefix(path, "/media/"))
+	case path == "/radio" && r.Method == http.MethodGet:
+		h.handleRadioList(w, r)
+	case path == "/radio" && r.Method == http.MethodPost:
+		h.handleRadioAdd(w, r)
+	case strings.HasPrefix(path, "/radio/") && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleRadioUpdate(w, r, strings.TrimPrefix(path, "/radio/"))
+	case strings.HasPrefix(path, "/radio/") && r.Method == http.MethodDelete:
+		h.handleRadioDelete(w, r, strings.TrimPrefix(path, "/radio/"))
 	case path == "/tmdb/home" && r.Method == http.MethodGet:
 		h.handleTMDBHome(w, r)
 	case path == "/tmdb/details" && r.Method == http.MethodGet:
@@ -591,22 +606,30 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 			libCount = 0
 		}
 	}
-	lan := config.DetectLANAddresses(h.cfg.Port)
+	lan := config.DetectLANAddressesWithScheme(h.cfg.Port, h.cfg.TLSEnabled)
 	liveCount := len(live.GetChannels(r.Context()))
+	localMediaCount := len(media.ListItems(""))
+	radioCount := media.CountEnabledRadioStations()
 	resp := map[string]any{
-		"status":              "ok",
-		"version":             "2.1-glass",
-		"apple_silicon":       true,
-		"providers_count":     providers.Count(),
-		"library_count":       libCount,
-		"live_channels_count": liveCount,
-		"webdav_root":         lan.PrimaryURL + "/dav/",
-		"live_webdav_root":    lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
-		"playlist_url":        lan.PrimaryURL + "/playlist.m3u",
-		"live_playlist_url":   lan.PrimaryURL + "/live.m3u",
-		"lan":                 lan,
-		"multi_user":          h.cfg.MultiUser,
-		"ui_prefs":            GetDefaultUIPrefs(),
+		"status":               "ok",
+		"version":              config.AppVersion,
+		"tls_enabled":          h.cfg.TLSEnabled,
+		"admin_token_required": h.cfg.AdminTokenActive,
+		"apple_silicon":        true,
+		"providers_count":      providers.Count(),
+		"library_count":        libCount,
+		"live_channels_count":  liveCount,
+		"local_media_count":    localMediaCount,
+		"radio_stations_count": radioCount,
+		"webdav_root":          lan.PrimaryURL + "/dav/",
+		"live_webdav_root":     lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
+		"playlist_url":         lan.PrimaryURL + "/playlist.m3u",
+		"live_playlist_url":    lan.PrimaryURL + "/live.m3u",
+		"media_playlist_url":   lan.PrimaryURL + "/media.m3u",
+		"radio_playlist_url":   lan.PrimaryURL + "/radio.m3u",
+		"lan":                  lan,
+		"multi_user":           h.cfg.MultiUser,
+		"ui_prefs":             GetDefaultUIPrefs(),
 	}
 	if curUser != nil {
 		resp["user"] = map[string]any{
@@ -618,18 +641,28 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) clientBaseURL(r *http.Request) string {
+	useTLS := (r != nil && r.TLS != nil) ||
+		(h.cfg != nil && h.cfg.TLSEnabled) ||
+		(r != nil && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
 	baseURL := h.cfg.BaseURL
-	reqHost := strings.TrimSpace(r.Host)
+	reqHost := ""
+	if r != nil {
+		reqHost = strings.TrimSpace(r.Host)
+	}
 	if reqHost != "" {
 		lowHost := strings.ToLower(reqHost)
 		if strings.HasPrefix(lowHost, "127.0.0.1") || strings.HasPrefix(lowHost, "localhost") || strings.HasPrefix(lowHost, "[::1]") {
-			lan := config.DetectLANAddresses(h.cfg.Port)
+			lan := config.DetectLANAddressesWithScheme(h.cfg.Port, useTLS)
 			if lan.PrimaryIP != "" && lan.PrimaryIP != "127.0.0.1" && (h.cfg.Host == "" || h.cfg.Host == "0.0.0.0" || h.cfg.Host == "::") {
 				return lan.PrimaryURL
 			}
-			return "http://" + reqHost
+			return scheme + "://" + reqHost
 		}
-		return "http://" + reqHost
+		return scheme + "://" + reqHost
 	}
 	return baseURL
 }
@@ -994,6 +1027,10 @@ func (h *Handler) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
+	}
+	if summary.RadioStationsRestored {
+		media.SetDataDir(h.backupDataDir())
+		media.ReloadRadioState()
 	}
 	_, stats := live.ReloadChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2977,8 +3014,20 @@ const material3HTML = `<!DOCTYPE html>
                 <button class="atlas-swatch-btn" id="apAccentViolet" style="background:#C2A0FF;" title="Violet" onclick="setWebUIPref('palette','violet')"></button>
               </div>
               <button class="atlas-ap-sync" onclick="syncWebUIPrefsFromServer()" data-tr="↻ Uygulama temasıyla eşitle" data-en="↻ Sync with Android app">↻ Uygulama temasıyla eşitle</button>
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);">
+                <div class="atlas-ap-label" data-tr="Yönetici API Anahtarı" data-en="Admin API Token">Yönetici API Anahtarı</div>
+                <div class="atlas-ap-row" style="gap:4px;">
+                  <input type="password" id="atlasAdminTokenInput" placeholder="X-Atlas-Token" autocomplete="off" style="flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:11.5px;font-family:monospace;">
+                  <button class="atlas-ap-chip" onclick="saveAtlasAdminToken()" data-tr="Kaydet" data-en="Save">Kaydet</button>
+                </div>
+                <div id="atlasAdminTokenState" style="margin-top:4px;font-size:10.5px;color:var(--md-sys-color-on-surface-variant);"></div>
+              </div>
             </div>
           </div>
+          <button class="m3-pill-btn m3-ripple-container" onclick="openMediaRadioModal('radio')" title="İnternet Radyosu ve Yerel Medya / Radio & Local Media">
+            <span>🎵</span>
+            <span data-tr="Medya & Radyo" data-en="Media & Radio">Medya & Radyo</span>
+          </button>
           <button class="m3-pill-btn m3-ripple-container" onclick="openConnectModal()" title="VLC, TV ve Ağ Bağlantısı">
             <svg class="m3-icon" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/></svg>
             <span id="headerLanBadge">VLC & Cihazlar</span>
@@ -3437,7 +3486,7 @@ const material3HTML = `<!DOCTYPE html>
 
         <div class="atlas-src-section">Yedekle ve Geri Yükle</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <a class="m3-pill-btn m3-ripple-container" href="/api/backup?download=1" style="text-decoration:none;">⬇ Yedek İndir (.json)</a>
+          <a class="m3-pill-btn m3-ripple-container" href="/api/backup?download=1" onclick="if(atlasAdminToken){this.href='/api/backup?download=1&token='+encodeURIComponent(atlasAdminToken);}" style="text-decoration:none;">⬇ Yedek İndir (.json)</a>
           <label class="m3-pill-btn m3-ripple-container" style="cursor:pointer;">
             <span>⬆ Yedek Yükle (.json)</span>
             <input type="file" id="esBackupInput" accept=".json,application/json" style="display:none;" onchange="restoreBackupFromWeb(this)">
@@ -3477,6 +3526,59 @@ const material3HTML = `<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- MODAL 7: LOCAL MEDIA & INTERNET RADIO MODAL -->
+  <div class="m3-scrim" id="mediaRadioModal" onclick="if(event.target===this) closeMediaRadioModal()">
+    <div class="m3-dialog" style="max-width: 780px;">
+      <div class="m3-sheet-handle"></div>
+      <div class="m3-dialog-header">
+        <div class="m3-dialog-title" data-tr="🎵 Yerel Medya ve İnternet Radyosu" data-en="🎵 Local Media & Internet Radio">🎵 Yerel Medya ve İnternet Radyosu</div>
+        <button class="m3-icon-btn" onclick="closeMediaRadioModal()" title="Kapat">
+          <svg class="m3-icon" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+      <div class="m3-dialog-body">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center;">
+          <button class="atlas-ap-chip active" id="mrTabRadio" onclick="switchMediaRadioTab('radio')" data-tr="📻 İnternet Radyosu" data-en="📻 Internet Radio">📻 İnternet Radyosu</button>
+          <button class="atlas-ap-chip" id="mrTabMedia" onclick="switchMediaRadioTab('media')" data-tr="🎧 Yerel Medya" data-en="🎧 Local Media">🎧 Yerel Medya</button>
+          <div style="flex:1;"></div>
+          <button class="m3-pill-btn" onclick="copyEndpointPath('/radio.m3u', 'Radyo M3U kopyalandı!')" style="padding:5px 10px;font-size:11.5px;">/radio.m3u</button>
+          <button class="m3-pill-btn" onclick="copyEndpointPath('/media.m3u', 'Medya M3U kopyalandı!')" style="padding:5px 10px;font-size:11.5px;">/media.m3u</button>
+        </div>
+
+        <div id="mrPlayerBar" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:14px;background:var(--md-sys-color-surface-container-high);border:1px solid var(--md-sys-color-outline-variant);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <span id="mrNowPlaying" style="font-size:12.5px;font-weight:600;color:var(--md-sys-color-on-surface);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+            <button class="atlas-ap-chip" onclick="stopMediaRadioPlayer()" data-tr="Durdur" data-en="Stop">Durdur</button>
+          </div>
+          <audio id="mrAudioEl" controls style="width:100%;height:36px;"></audio>
+          <video id="mrVideoEl" controls playsinline style="display:none;width:100%;max-height:280px;border-radius:10px;background:#000;"></video>
+        </div>
+
+        <div id="mrPaneRadio">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <input type="text" id="mrRadioName" placeholder="İstasyon adı / Name" style="flex:1;min-width:130px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;">
+            <input type="url" id="mrRadioUrl" placeholder="https://.../stream.mp3" style="flex:2;min-width:190px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;font-family:monospace;">
+            <input type="text" id="mrRadioGenre" placeholder="Tür / Genre" style="width:100px;padding:7px 10px;border-radius:10px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:12.5px;">
+            <button class="m3-pill-btn primary" onclick="addWebRadioStation()" style="padding:7px 12px;font-size:12px;" data-tr="+ Ekle" data-en="+ Add">+ Ekle</button>
+          </div>
+          <div id="mrRadioList" style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;"></div>
+        </div>
+
+        <div id="mrPaneMedia" style="display:none;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+            <label class="m3-pill-btn primary" style="cursor:pointer;padding:7px 12px;font-size:12px;">
+              <span data-tr="⬆ Dosya Yükle (MP3/FLAC/MP4/MKV)" data-en="⬆ Upload File (MP3/FLAC/MP4/MKV)">⬆ Dosya Yükle (MP3/FLAC/MP4/MKV)</span>
+              <input type="file" id="mrUploadInput" multiple accept=".mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.weba,.mp4,.m4v,.mkv,.webm,.mov,.avi,.ts" onchange="uploadWebMediaFiles(this)" style="display:none;">
+            </label>
+            <button class="m3-pill-btn" onclick="loadWebLocalMedia()" style="padding:7px 12px;font-size:12px;" data-tr="↻ Yenile" data-en="↻ Refresh">↻ Yenile</button>
+            <span id="mrMediaStats" style="font-size:11.5px;color:var(--md-sys-color-on-surface-variant);"></span>
+          </div>
+          <div id="mrMediaList" style="display:flex;flex-direction:column;gap:6px;max-height:340px;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- M3 SNACKBAR (TOAST) -->
   <div class="m3-snackbar" id="m3Snackbar">
     <span id="snackbarIcon">✓</span>
@@ -3500,14 +3602,47 @@ const material3HTML = `<!DOCTYPE html>
     let authRequired = false;
     let currentAuthMode = 'login';
     let authToken = localStorage.getItem('anthology_token') || '';
+    const ATLAS_ADMIN_TOKEN_KEY = 'atlas_admin_token_v1';
+    let atlasAdminToken = localStorage.getItem(ATLAS_ADMIN_TOKEN_KEY) || '';
 
     function authHeaders() {
       const h = { 'Content-Type': 'application/json' };
       if (authToken) {
         h['Authorization'] = 'Bearer ' + authToken;
       }
+      if (atlasAdminToken) {
+        h['X-Atlas-Token'] = atlasAdminToken;
+      }
       return h;
     }
+
+    (function() {
+      var origFetch = window.fetch;
+      if (typeof origFetch !== 'function') return;
+      window.fetch = function(input, init) {
+        var urlStr = (typeof input === 'string') ? input : (input && input.url ? input.url : '');
+        if (atlasAdminToken && urlStr.indexOf('/api/') >= 0) {
+          init = init ? Object.assign({}, init) : {};
+          if (init.headers instanceof Headers) {
+            if (!init.headers.has('X-Atlas-Token')) init.headers.set('X-Atlas-Token', atlasAdminToken);
+          } else {
+            var hdrs = Object.assign({}, init.headers || {});
+            if (!hdrs['X-Atlas-Token']) hdrs['X-Atlas-Token'] = atlasAdminToken;
+            init.headers = hdrs;
+          }
+        }
+        return origFetch.call(window, input, init).then(function(resp) {
+          if (resp && resp.status === 403 && resp.headers && resp.headers.get('X-Atlas-Admin-Required') === '1') {
+            var isEn = (document.documentElement.lang === 'en');
+            var msg = isEn
+              ? 'Admin API token required — open the top-right Theme menu to enter X-Atlas-Token.'
+              : 'Yönetici API anahtarı gerekli — sağ üst menüden X-Atlas-Token girin.';
+            if (typeof showToast === 'function') showToast(msg, '🔒');
+          }
+          return resp;
+        });
+      };
+    })();
 
     // Material 3 Ripple Effect Implementation
     document.addEventListener('pointerdown', (e) => {
@@ -5357,7 +5492,8 @@ const material3HTML = `<!DOCTYPE html>
       '⚡ Kaynaklar': '⚡ Sources',
       'Yedekle & Geri Yükle': 'Backup & Restore',
       'Yedeği İndir': 'Download Backup',
-      'Yedekten Geri Yükle': 'Restore Backup'
+      'Yedekten Geri Yükle': 'Restore Backup',
+      'Medya & Radyo': 'Media & Radio'
     };
     var ATLAS_PLACEHOLDER_EN = {
       'searchInput': 'Search movies, series, or anime (e.g. Solo Leveling, Inception, Breaking Bad)...',
@@ -5496,8 +5632,253 @@ const material3HTML = `<!DOCTYPE html>
       };
     }
 
+    function updateAtlasAdminTokenUI() {
+      var inp = document.getElementById('atlasAdminTokenInput');
+      if (inp && inp.value !== atlasAdminToken) inp.value = atlasAdminToken;
+      var st = document.getElementById('atlasAdminTokenState');
+      if (st) {
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        st.textContent = atlasAdminToken
+          ? (isEn ? '✓ Token saved in this browser' : '✓ Anahtar bu tarayıcıda kayıtlı')
+          : (isEn ? 'Optional — only needed in read-only mode' : 'İsteğe bağlı — salt-okunur modda gerekir');
+      }
+    }
+
+    function saveAtlasAdminToken() {
+      var inp = document.getElementById('atlasAdminTokenInput');
+      atlasAdminToken = inp ? inp.value.trim() : '';
+      try {
+        if (atlasAdminToken) localStorage.setItem(ATLAS_ADMIN_TOKEN_KEY, atlasAdminToken);
+        else localStorage.removeItem(ATLAS_ADMIN_TOKEN_KEY);
+      } catch (e) {}
+      updateAtlasAdminTokenUI();
+      var isEn = atlasActiveUIPrefs.lang === 'en';
+      if (typeof showToast === 'function') {
+        showToast(atlasAdminToken
+          ? (isEn ? 'Admin token saved' : 'Yönetici anahtarı kaydedildi')
+          : (isEn ? 'Admin token cleared' : 'Yönetici anahtarı temizlendi'), '🔑');
+      }
+    }
+
+    var mrActiveHls = null;
+    function escapeHtmlAtlas(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatBytesAtlas(n) {
+      if (!n || n < 1024) return (n || 0) + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+      return (n / 1073741824).toFixed(2) + ' GB';
+    }
+
+    function openMediaRadioModal(tab) {
+      var modal = document.getElementById('mediaRadioModal');
+      if (modal) modal.classList.add('open');
+      switchMediaRadioTab(tab || 'radio');
+    }
+
+    function closeMediaRadioModal() {
+      var modal = document.getElementById('mediaRadioModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function switchMediaRadioTab(tab) {
+      var isRadio = tab !== 'media';
+      var rPane = document.getElementById('mrPaneRadio');
+      var mPane = document.getElementById('mrPaneMedia');
+      var rBtn = document.getElementById('mrTabRadio');
+      var mBtn = document.getElementById('mrTabMedia');
+      if (rPane) rPane.style.display = isRadio ? '' : 'none';
+      if (mPane) mPane.style.display = isRadio ? 'none' : '';
+      if (rBtn) rBtn.classList.toggle('active', isRadio);
+      if (mBtn) mBtn.classList.toggle('active', !isRadio);
+      if (isRadio) loadWebRadioStations();
+      else loadWebLocalMedia();
+    }
+
+    function stopMediaRadioPlayer() {
+      if (mrActiveHls) {
+        try { mrActiveHls.destroy(); } catch (e) {}
+        mrActiveHls = null;
+      }
+      var a = document.getElementById('mrAudioEl');
+      var v = document.getElementById('mrVideoEl');
+      if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); v.style.display = 'none'; }
+      var bar = document.getElementById('mrPlayerBar');
+      if (bar) bar.style.display = 'none';
+    }
+
+    function playMediaRadioItem(title, url, kind) {
+      stopMediaRadioPlayer();
+      var bar = document.getElementById('mrPlayerBar');
+      var lbl = document.getElementById('mrNowPlaying');
+      var a = document.getElementById('mrAudioEl');
+      var v = document.getElementById('mrVideoEl');
+      if (lbl) lbl.textContent = (kind === 'video' ? '🎬 ' : '🎵 ') + title;
+      if (bar) bar.style.display = '';
+      var isHls = /\.m3u8(\?|$)/i.test(url);
+      if (kind === 'video' && v) {
+        if (a) a.style.display = 'none';
+        v.style.display = '';
+        v.src = url;
+        v.play().catch(function() {});
+        return;
+      }
+      if (v) v.style.display = 'none';
+      if (a) {
+        a.style.display = '';
+        if (isHls && typeof Hls !== 'undefined' && Hls.isSupported() && !a.canPlayType('application/vnd.apple.mpegurl')) {
+          mrActiveHls = new Hls();
+          mrActiveHls.loadSource(url);
+          mrActiveHls.attachMedia(a);
+          mrActiveHls.on(Hls.Events.MANIFEST_PARSED, function() { a.play().catch(function() {}); });
+        } else {
+          a.src = url;
+          a.play().catch(function() {});
+        }
+      }
+    }
+
+    async function loadWebRadioStations() {
+      var listEl = document.getElementById('mrRadioList');
+      if (!listEl) return;
+      try {
+        var res = await fetch('/api/radio', { headers: authHeaders() });
+        var data = await res.json();
+        var stations = (data && data.stations) ? data.stations : [];
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        if (!stations.length) {
+          listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--md-sys-color-on-surface-variant);font-size:12.5px;">' + (isEn ? 'No radio stations yet.' : 'Henüz radyo istasyonu yok.') + '</div>';
+          return;
+        }
+        listEl.innerHTML = stations.map(function(st) {
+          var badge = st.country ? (' <span style="opacity:0.7;font-size:11px;">· ' + escapeHtmlAtlas(st.country) + '</span>') : '';
+          var delBtn = st.builtin ? '' : '<button class="atlas-ap-chip" onclick="deleteWebRadioStation(\'' + escapeHtmlAtlas(st.id) + '\')" title="Sil">✕</button>';
+          var safeUrl = encodeURIComponent(st.url || '');
+          var safeName = encodeURIComponent(st.name || '');
+          return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);opacity:' + (st.enabled ? '1' : '0.55') + ';">'
+            + '<button class="atlas-ap-chip active" onclick="playMediaRadioItem(decodeURIComponent(\'' + safeName + '\'), decodeURIComponent(\'' + safeUrl + '\'), \'audio\')">▶</button>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlAtlas(st.name) + badge + '</div>'
+            + '<div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlAtlas(st.genre || '') + '</div>'
+            + '</div>'
+            + '<button class="atlas-ap-chip" onclick="toggleWebRadioStation(\'' + escapeHtmlAtlas(st.id) + '\',' + (!st.enabled) + ')">' + (st.enabled ? (isEn ? 'ON' : 'AÇIK') : (isEn ? 'OFF' : 'KAPALI')) + '</button>'
+            + delBtn
+            + '</div>';
+        }).join('');
+      } catch (e) {
+        listEl.innerHTML = '<div style="color:#f87171;font-size:12px;">Failed to load radio stations.</div>';
+      }
+    }
+
+    async function addWebRadioStation() {
+      var nameEl = document.getElementById('mrRadioName');
+      var urlEl = document.getElementById('mrRadioUrl');
+      var genreEl = document.getElementById('mrRadioGenre');
+      var name = nameEl ? nameEl.value.trim() : '';
+      var url = urlEl ? urlEl.value.trim() : '';
+      var genre = genreEl ? genreEl.value.trim() : '';
+      if (!name || !url) return;
+      var res = await fetch('/api/radio', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ name: name, url: url, genre: genre })
+      });
+      if (res.ok) {
+        if (nameEl) nameEl.value = '';
+        if (urlEl) urlEl.value = '';
+        if (genreEl) genreEl.value = '';
+        loadWebRadioStations();
+      }
+    }
+
+    async function toggleWebRadioStation(id, enabled) {
+      var res = await fetch('/api/radio/' + encodeURIComponent(id), {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: !!enabled })
+      });
+      if (res.ok) loadWebRadioStations();
+    }
+
+    async function deleteWebRadioStation(id) {
+      var res = await fetch('/api/radio/' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      if (res.ok) loadWebRadioStations();
+    }
+
+    async function loadWebLocalMedia() {
+      var listEl = document.getElementById('mrMediaList');
+      var statsEl = document.getElementById('mrMediaStats');
+      if (!listEl) return;
+      try {
+        var res = await fetch('/api/media', { headers: authHeaders() });
+        var data = await res.json();
+        var items = (data && data.items) ? data.items : [];
+        var isEn = atlasActiveUIPrefs.lang === 'en';
+        if (statsEl) {
+          statsEl.textContent = (data.audio_count || 0) + ' ' + (isEn ? 'audio' : 'ses') + ' · ' + (data.video_count || 0) + ' video · ' + formatBytesAtlas(data.total_bytes || 0);
+        }
+        if (!items.length) {
+          listEl.innerHTML = '<div style="padding:16px;text-align:center;color:var(--md-sys-color-on-surface-variant);font-size:12.5px;">'
+            + (isEn ? 'No local media files yet. Upload MP3, FLAC, MP4, or MKV files above or import from the Android app.' : 'Henüz yerel medya dosyası yok. Yukarıdan MP3, FLAC, MP4 veya MKV yükleyin ya da Android uygulamasından içe aktarın.')
+            + '</div>';
+          return;
+        }
+        listEl.innerHTML = items.map(function(it) {
+          var icon = it.kind === 'video' ? '🎬' : '🎵';
+          var safeUrl = encodeURIComponent(it.url || ('/media/file/' + it.id));
+          var safeName = encodeURIComponent(it.name || '');
+          var delBtn = it.deletable ? '<button class="atlas-ap-chip" onclick="deleteWebLocalMedia(\'' + escapeHtmlAtlas(it.id) + '\')" title="Sil">✕</button>' : '';
+          return '<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);">'
+            + '<button class="atlas-ap-chip active" onclick="playMediaRadioItem(decodeURIComponent(\'' + safeName + '\'), decodeURIComponent(\'' + safeUrl + '\'), \'' + (it.kind === 'video' ? 'video' : 'audio') + '\')">▶</button>'
+            + '<div style="flex:1;min-width:0;">'
+            + '<div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + icon + ' ' + escapeHtmlAtlas(it.name) + '</div>'
+            + '<div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);">' + escapeHtmlAtlas(it.folder || 'Local') + ' · ' + formatBytesAtlas(it.size_bytes) + '</div>'
+            + '</div>'
+            + '<a class="atlas-ap-chip" href="' + escapeHtmlAtlas(it.url || ('/media/file/' + it.id)) + '" download style="text-decoration:none;">⬇</a>'
+            + delBtn
+            + '</div>';
+        }).join('');
+      } catch (e) {
+        listEl.innerHTML = '<div style="color:#f87171;font-size:12px;">Failed to load local media.</div>';
+      }
+    }
+
+    async function uploadWebMediaFiles(input) {
+      if (!input || !input.files || !input.files.length) return;
+      var files = Array.prototype.slice.call(input.files);
+      for (var i = 0; i < files.length; i++) {
+        var fd = new FormData();
+        fd.append('file', files[i]);
+        var headers = {};
+        if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+        if (atlasAdminToken) headers['X-Atlas-Token'] = atlasAdminToken;
+        await fetch('/api/media/upload', { method: 'POST', headers: headers, body: fd });
+      }
+      input.value = '';
+      loadWebLocalMedia();
+    }
+
+    async function deleteWebLocalMedia(id) {
+      var res = await fetch('/api/media/' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: authHeaders()
+      });
+      if (res.ok) loadWebLocalMedia();
+    }
+
     // Initial load sequence
     (async () => {
+      updateAtlasAdminTokenUI();
       await loadServerStatus();
       await checkAuthMe();
       await loadLibrary();

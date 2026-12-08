@@ -269,4 +269,107 @@
     <string name="notif_action_restart">Restart</string>
     <string name="err_start_failed">Failed to start server</string>
     <string name="err_timeout">Stopped due to Android foreground service time limit. Disable battery optimization and restart.</string>
+
+    <!-- Tier 4: Pause state, Device Guard & Crash Recovery -->
+    <string name="status_paused">Paused</string>
+    <string name="hero_paused">Paused by Guard</string>
+    <string name="action_resume_now">Resume Now (15m Snooze)</string>
+    <string name="action_delete">Delete</string>
+    <string name="notif_paused_thermal">Paused (overheat: %1$s) — auto-resumes when cool</string>
+    <string name="notif_paused_battery">Paused (low battery: %1$s) — auto-resumes when charging</string>
+    <string name="guard_banner_thermal">Server paused automatically to prevent overheating. It will resume once temperatures drop safely.</string>
+    <string name="guard_banner_battery">Server paused automatically due to low battery. Plug in power or charge up to auto-resume.</string>
+    <string name="badge_https">HTTPS / TLS</string>
+    <string name="badge_admin_token">Admin Token</string>
+    <string name="badge_mdns">mDNS: %1$s</string>
+    <string name="stats_media_radio_summary">Local media: %1$d files • Radio: %2$d stations</string>
+    <string name="stats_open_media">Open</string>
+    <string name="ep_media_playlist">Local Media &amp; Music (M3U)</string>
+    <string name="ep_media_desc">Local MP3, FLAC, MP4 &amp; MKV files</string>
+    <string name="ep_radio_playlist">Internet Radio (M3U)</string>
+    <string name="ep_radio_desc">Official FTA &amp; custom radio streams</string>
+    <string name="streams_sub_live">Live TV &amp; EPG</string>
+    <string name="streams_sub_media">Media &amp; Radio</string>
+
+    <!-- Tier 4: Local Media & Internet Radio -->
+    <string name="media_card_title">Local Media &amp; Music Server</string>
+    <string name="media_card_subtitle">Serve local audio and video files with HTTP range seeking at /media.m3u. You can also upload files from the Web UI.</string>
+    <string name="media_stats_line">%1$d audio • %2$d video • %3$s</string>
+    <string name="media_import_action">Import Audio / Video</string>
+    <string name="media_importing">Importing…</string>
+    <string name="media_imported_count">Imported %1$d media file(s)</string>
+    <string name="media_import_failed">Import failed: %1$s</string>
+    <string name="media_deleted">Deleted %1$s</string>
+    <string name="media_extra_dir_label">Optional extra read-only folder</string>
+    <string name="media_extra_dir_hint">Optional path (e.g. /sdcard/Music or USB on TV box). Unreadable paths are skipped.</string>
+    <string name="media_extra_dir_save">Save Path</string>
+    <string name="media_extra_dir_saved">Extra media folder saved</string>
+    <string name="media_empty">No local media files yet. Import MP3, FLAC, OGG, Opus, MP4, or MKV files above, or upload from any browser via Web UI → Media &amp; Radio.</string>
+    <string name="radio_card_title">Internet Radio</string>
+    <string name="radio_card_subtitle">Curated official HTTPS streams (TRT Radyo, SomaFM, Radio Paradise) plus your own stations served at /radio.m3u.</string>
+    <string name="radio_stats_line">%1$d / %2$d stations enabled</string>
+    <string name="radio_name_label">Station name</string>
+    <string name="radio_url_label">Stream URL (HTTP / HTTPS)</string>
+    <string name="radio_genre_label">Genre</string>
+    <string name="radio_country_label">Region</string>
+    <string name="radio_add_action">Add Station</string>
+    <string name="radio_added">Added station: %1$s</string>
+    <string name="radio_deleted">Removed station: %1$s</string>
+    <string name="radio_action_failed">Radio update failed: %1$s</string>
+
+    <!-- Tier 4: Admin API Token (Read-only vs Admin) -->
+    <string name="settings_admin_token_title">Admin API Token (Read-Only Viewers)</string>
+    <string name="settings_admin_token_desc">Keep playback URLs (/live.m3u, /dav/ reads, streams) open to viewers while requiring X-Atlas-Token or Bearer auth for reloads, uploads, backups &amp; edits.</string>
+    <string name="settings_admin_token_label">Admin token (12–128 chars)</string>
+    <string name="settings_admin_token_generate">Generate</string>
+    <string name="settings_admin_token_save">Save Token</string>
+    <string name="settings_admin_token_saved">Admin API token saved</string>
+    <string name="settings_admin_token_need_value">Enter or generate a token (at least 12 chars, no spaces) first.</string>
+    <string name="settings_admin_token_hint">Pass X-Atlas-Token header (works alongside Basic Auth), Authorization: Bearer, or enter it in the Web UI top-right menu. Loopback stays open.</string>
+
+    <!-- Tier 4: mDNS / Zeroconf -->
+    <string name="settings_mdns_card_title">mDNS / Zeroconf Discovery</string>
+    <string name="settings_mdns_title">Advertise on Local Network</string>
+    <string name="settings_mdns_desc">Broadcasts _http._tcp / _webdav._tcp (or _https/_webdavs under TLS) via Android NSD when LAN access is enabled.</string>
+    <string name="settings_mdns_name_label">Advertised service name</string>
+    <string name="settings_mdns_save">Save mDNS</string>
+    <string name="settings_mdns_saved">mDNS discovery settings saved</string>
+
+    <!-- Tier 4: Optional HTTPS / TLS -->
+    <string name="settings_tls_card_title">HTTPS / TLS (Optional)</string>
+    <string name="settings_tls_title">Enable HTTPS / TLS</string>
+    <string name="settings_tls_desc">Encrypts traffic using an auto-generated self-signed ECDSA certificate or your own PEM cert/key.</string>
+    <string name="settings_tls_note">Self-signed certs show a trust warning in browsers and some IPTV players. On private home Wi-Fi or Tailscale (already encrypted), plain HTTP is usually simpler.</string>
+    <string name="settings_tls_cert_none">No certificate yet — one will be generated automatically on first HTTPS start.</string>
+    <string name="settings_tls_cert_custom">Custom PEM Certificate</string>
+    <string name="settings_tls_cert_self">Self-Signed ECDSA Certificate</string>
+    <string name="settings_tls_cert_meta">%1$d SAN(s) • Expires %2$s</string>
+    <string name="settings_tls_cert_expired">EXPIRED</string>
+    <string name="settings_tls_regen">Regenerate Cert</string>
+    <string name="settings_tls_export">Export .crt</string>
+    <string name="settings_tls_import">Import .crt &amp; .key</string>
+    <string name="settings_tls_pick_key">Certificate loaded — now pick the matching private key (.key / .pem).</string>
+    <string name="settings_tls_regenerated">Generated new self-signed TLS certificate</string>
+    <string name="settings_tls_exported">Exported public certificate (.crt)</string>
+    <string name="settings_tls_imported">Imported custom TLS certificate</string>
+    <string name="settings_tls_failed">TLS certificate error: %1$s</string>
+
+    <!-- Tier 4: Thermal / Battery Guard & Crash Recovery Stats -->
+    <string name="settings_thermal_guard_title">Thermal Guard</string>
+    <string name="settings_thermal_guard_desc">Auto-pause server if device hits severe thermal throttling or battery temp reaches limit (resumes at −4°C).</string>
+    <string name="settings_thermal_limit">Max battery temp:</string>
+    <string name="settings_battery_guard_title">Low-Battery Guard</string>
+    <string name="settings_battery_guard_desc">Auto-pause when unplugged and battery drops below threshold (skipped on battery-less TV boxes; resumes when charging or +5%).</string>
+    <string name="settings_battery_limit">Pause below:</string>
+    <string name="settings_recovery_title">Device Health &amp; Recovery Stats</string>
+    <string name="settings_recovery_summary">Starts: %1$d • Unexpected recoveries: %2$d</string>
+    <string name="settings_recovery_last">Last recovery: %1$s (%2$s)</string>
+    <string name="settings_recovery_none">No unexpected restarts recorded.</string>
+    <string name="settings_recovery_reset">Reset Stats</string>
+    <string name="settings_recovery_reset_done">Recovery stats cleared</string>
+    <string name="health_chip_battery">Batt %1$d%%</string>
+    <string name="health_chip_charging">Charging %1$d%%</string>
+    <string name="health_chip_ac">AC Power</string>
+    <string name="health_chip_temp">%1$.1f°C</string>
+    <string name="health_chip_recoveries">Recoveries: %1$d</string>
 </resources>

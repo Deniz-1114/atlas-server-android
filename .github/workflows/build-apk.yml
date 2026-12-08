@@ -30,12 +30,12 @@ jobs:
           go-version: '1.26.1'
           cache-dependency-path: core/go.sum
 
-      - name: Run Go unit tests (mobile, auth, live, web, vfs, stream)
+      - name: Run Go unit tests (mobile, auth, live, web, vfs, stream, media, server)
         working-directory: core
         shell: bash
         run: |
           set -o pipefail
-          if ! go test -short ./mobile ./auth ./live ./web ./vfs ./stream 2>&1 | tee /tmp/go-test.log; then
+          if ! go test -short ./mobile ./auth ./live ./web ./vfs ./stream ./media ./server 2>&1 | tee /tmp/go-test.log; then
             python3 -c '
           lines = open("/tmp/go-test.log", encoding="utf-8", errors="replace").read().splitlines()
           keep = [l for l in lines if not l.startswith("ok ") and not l.startswith("? ")]

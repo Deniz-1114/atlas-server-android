@@ -298,3 +298,118 @@ func isLoopbackRemote(remoteAddr string) bool {
 	ip := parseRemoteIP(remoteAddr)
 	return ip != nil && ip.IsLoopback()
 }
+
+// IsAdminProtectedRequest returns true for mutating or sensitive endpoints that require
+// the optional Admin API token while leaving playback/read-only endpoints accessible.
+func IsAdminProtectedRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	method := strings.ToUpper(r.Method)
+	if method == http.MethodOptions {
+		return false
+	}
+	path := r.URL.Path
+
+	// Sensitive backup export contains playlists, channel overrides, and library metadata.
+	if path == "/api/backup" {
+		return true
+	}
+
+	// Mutating API routes (reload, playlists, upload, delete, health check, prefs, EPG refresh,
+	// backup restore, library edits, UI prefs, media upload/delete, radio station edits).
+	if strings.HasPrefix(path, "/api/") {
+		switch path {
+		case "/api/auth/login", "/api/auth/logout", "/api/auth/register":
+			return false
+		}
+		return method != http.MethodGet && method != http.MethodHead
+	}
+
+	// Mutating WebDAV operations (e.g. MKCOL search watchlist, PUT, DELETE, MOVE, COPY).
+	if strings.HasPrefix(path, "/dav") {
+		switch method {
+		case http.MethodGet, http.MethodHead, "PROPFIND":
+			return false
+		default:
+			return true
+		}
+	}
+
+	return false
+}
+
+// ExtractAdminToken reads an admin token from X-Atlas-Token, Authorization: Bearer <token>,
+// or the query parameter ?token=<token> (used for browser backup downloads).
+// Returns (token, provided).
+func ExtractAdminToken(r *http.Request) (string, bool) {
+	if hdr := strings.TrimSpace(r.Header.Get("X-Atlas-Token")); hdr != "" {
+		return hdr, true
+	}
+	if authHdr := strings.TrimSpace(r.Header.Get("Authorization")); len(authHdr) > 7 &&
+		strings.EqualFold(authHdr[:7], "Bearer ") {
+		tok := strings.TrimSpace(authHdr[7:])
+		if tok != "" {
+			return tok, true
+		}
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+		return q, true
+	}
+	return "", false
+}
+
+// AdminTokenMiddleware enforces an optional admin API token on mutating and sensitive routes
+// for non-loopback clients, enabling read-only playback sharing on the LAN even when Basic Auth
+// is disabled or shared with viewers.
+//
+// Clients can send the token via X-Atlas-Token (compatible alongside HTTP Basic Auth),
+// Authorization: Bearer <token>, or ?token=<token>. Loopback requests bypass the check.
+func AdminTokenMiddleware(adminToken string, limiter *AuthRateLimiter, next http.Handler) http.Handler {
+	adminToken = strings.TrimSpace(adminToken)
+	if adminToken == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !IsAdminProtectedRequest(r) || isLoopbackRemote(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		clientIP := remoteIPString(r.RemoteAddr)
+		if limiter != nil {
+			if ok, retrySec := limiter.Allow(clientIP); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"too many failed authentication attempts","code":"rate_limited"}`))
+				return
+			}
+		}
+
+		providedTok, hasTok := ExtractAdminToken(r)
+		if hasTok && subtle.ConstantTimeCompare([]byte(providedTok), []byte(adminToken)) == 1 {
+			if limiter != nil {
+				limiter.Reset(clientIP)
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if hasTok && limiter != nil {
+			if locked, retrySec := limiter.RecordFailure(clientIP); locked {
+				log.Printf("[AUTH] Rate-limited %s for %ds after repeated invalid admin tokens", clientIP, retrySec)
+				w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"too many failed authentication attempts","code":"rate_limited"}`))
+				return
+			}
+		}
+
+		log.Printf("[AUTH] Rejected read-only LAN call %s %s from %s (missing/invalid admin token)", r.Method, r.URL.Path, clientIP)
+		w.Header().Set("X-Atlas-Admin-Required", "1")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"admin API token required (send X-Atlas-Token or Authorization: Bearer)","code":"admin_token_required"}`))
+	})
+}

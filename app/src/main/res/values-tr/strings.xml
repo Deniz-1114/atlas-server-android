@@ -269,4 +269,107 @@
     <string name="notif_action_restart">Yeniden Başlat</string>
     <string name="err_start_failed">Sunucu başlatılamadı</string>
     <string name="err_timeout">Android ön plan servis süre sınırı nedeniyle durduruldu. Pil optimizasyonunu kapatıp yeniden başlatın.</string>
+
+    <!-- Tier 4: Pause state, Device Guard & Crash Recovery -->
+    <string name="status_paused">Duraklatıldı</string>
+    <string name="hero_paused">Koruma ile Duraklatıldı</string>
+    <string name="action_resume_now">Şimdi Devam Et (15 dk Ertele)</string>
+    <string name="action_delete">Sil</string>
+    <string name="notif_paused_thermal">Duraklatıldı (aşırı ısınma: %1$s) — soğuyunca devam eder</string>
+    <string name="notif_paused_battery">Duraklatıldı (düşük pil: %1$s) — şarjda devam eder</string>
+    <string name="guard_banner_thermal">Sunucu aşırı ısınmayı önlemek için otomatik duraklatıldı. Sıcaklık güvenli seviyeye inince yeniden başlayacak.</string>
+    <string name="guard_banner_battery">Sunucu düşük pil nedeniyle otomatik duraklatıldı. Şarja takın veya pil yükselince otomatik devam etsin.</string>
+    <string name="badge_https">HTTPS / TLS</string>
+    <string name="badge_admin_token">Yönetici Anahtarı</string>
+    <string name="badge_mdns">mDNS: %1$s</string>
+    <string name="stats_media_radio_summary">Yerel medya: %1$d dosya • Radyo: %2$d istasyon</string>
+    <string name="stats_open_media">Aç</string>
+    <string name="ep_media_playlist">Yerel Medya ve Müzik (M3U)</string>
+    <string name="ep_media_desc">Yerel MP3, FLAC, MP4 ve MKV dosyaları</string>
+    <string name="ep_radio_playlist">İnternet Radyosu (M3U)</string>
+    <string name="ep_radio_desc">Resmi açık ve özel radyo akışları</string>
+    <string name="streams_sub_live">Canlı TV &amp; EPG</string>
+    <string name="streams_sub_media">Medya &amp; Radyo</string>
+
+    <!-- Tier 4: Local Media & Internet Radio -->
+    <string name="media_card_title">Yerel Medya ve Müzik Sunucusu</string>
+    <string name="media_card_subtitle">Yerel ses ve video dosyalarını HTTP aralık desteğiyle /media.m3u üzerinden sunar. Web arayüzünden de dosya yükleyebilirsiniz.</string>
+    <string name="media_stats_line">%1$d ses • %2$d video • %3$s</string>
+    <string name="media_import_action">Ses / Video İçe Aktar</string>
+    <string name="media_importing">İçe aktarılıyor…</string>
+    <string name="media_imported_count">%1$d medya dosyası içe aktarıldı</string>
+    <string name="media_import_failed">İçe aktarma başarısız: %1$s</string>
+    <string name="media_deleted">Silindi: %1$s</string>
+    <string name="media_extra_dir_label">İsteğe bağlı salt-okunur ek klasör</string>
+    <string name="media_extra_dir_hint">İsteğe bağlı yol (örn: /sdcard/Music veya TV kutusu USB). Okunamayan yollar atlanır.</string>
+    <string name="media_extra_dir_save">Yolu Kaydet</string>
+    <string name="media_extra_dir_saved">Ek medya klasörü kaydedildi</string>
+    <string name="media_empty">Henüz yerel medya dosyası yok. Yukarıdan MP3, FLAC, OGG, Opus, MP4 veya MKV içe aktarın ya da tarayıcıdan Web UI → Medya &amp; Radyo ile yükleyin.</string>
+    <string name="radio_card_title">İnternet Radyosu</string>
+    <string name="radio_card_subtitle">Seçkin resmi HTTPS yayınları (TRT Radyo, SomaFM, Radio Paradise) ve kendi istasyonlarınız /radio.m3u adresinden sunulur.</string>
+    <string name="radio_stats_line">%1$d / %2$d istasyon açık</string>
+    <string name="radio_name_label">İstasyon adı</string>
+    <string name="radio_url_label">Yayın URL (HTTP / HTTPS)</string>
+    <string name="radio_genre_label">Tür</string>
+    <string name="radio_country_label">Bölge</string>
+    <string name="radio_add_action">İstasyon Ekle</string>
+    <string name="radio_added">İstasyon eklendi: %1$s</string>
+    <string name="radio_deleted">İstasyon silindi: %1$s</string>
+    <string name="radio_action_failed">Radyo güncellenemedi: %1$s</string>
+
+    <!-- Tier 4: Admin API Token (Read-only vs Admin) -->
+    <string name="settings_admin_token_title">Yönetici API Anahtarı (Salt-Okunur İzleme)</string>
+    <string name="settings_admin_token_desc">Oynatma adreslerini (/live.m3u, /dav/ okuma, yayınlar) izleyicilere açık tutar; yenileme, yükleme, yedek ve düzenlemeler için X-Atlas-Token veya Bearer ister.</string>
+    <string name="settings_admin_token_label">Yönetici anahtarı (12–128 karakter)</string>
+    <string name="settings_admin_token_generate">Oluştur</string>
+    <string name="settings_admin_token_save">Anahtarı Kaydet</string>
+    <string name="settings_admin_token_saved">Yönetici API anahtarı kaydedildi</string>
+    <string name="settings_admin_token_need_value">Önce en az 12 karakterli (boşluksuz) bir anahtar girin veya oluşturun.</string>
+    <string name="settings_admin_token_hint">X-Atlas-Token başlığı (Basic Auth ile birlikte çalışır), Authorization: Bearer gönderin veya Web UI sağ üst menüye girin. Yerel erişim açık kalır.</string>
+
+    <!-- Tier 4: mDNS / Zeroconf -->
+    <string name="settings_mdns_card_title">mDNS / Zeroconf Keşfi</string>
+    <string name="settings_mdns_title">Yerel Ağda Yayınla</string>
+    <string name="settings_mdns_desc">LAN erişimi açıkken Android NSD ile _http._tcp / _webdav._tcp (TLS ile _https/_webdavs) duyurur.</string>
+    <string name="settings_mdns_name_label">Yayınlanan servis adı</string>
+    <string name="settings_mdns_save">mDNS Kaydet</string>
+    <string name="settings_mdns_saved">mDNS keşif ayarları kaydedildi</string>
+
+    <!-- Tier 4: Optional HTTPS / TLS -->
+    <string name="settings_tls_card_title">HTTPS / TLS (İsteğe Bağlı)</string>
+    <string name="settings_tls_title">HTTPS / TLS Etkinleştir</string>
+    <string name="settings_tls_desc">Otomatik oluşturulan kendinden imzalı ECDSA sertifikası veya kendi PEM sertifikanızla trafiği şifreler.</string>
+    <string name="settings_tls_note">Kendinden imzalı sertifikalar tarayıcılarda ve bazı IPTV oynatıcılarda güven uyarısı gösterir. Özel ev Wi-Fi ağı veya Tailscale (zaten şifreli) için düz HTTP genelde daha kolaydır.</string>
+    <string name="settings_tls_cert_none">Henüz sertifika yok — ilk HTTPS başlatmada otomatik oluşturulacak.</string>
+    <string name="settings_tls_cert_custom">Özel PEM Sertifikası</string>
+    <string name="settings_tls_cert_self">Kendinden İmzalı ECDSA Sertifikası</string>
+    <string name="settings_tls_cert_meta">%1$d SAN • Bitiş %2$s</string>
+    <string name="settings_tls_cert_expired">SÜRESİ DOLDU</string>
+    <string name="settings_tls_regen">Sertifikayı Yenile</string>
+    <string name="settings_tls_export">.crt Dışa Aktar</string>
+    <string name="settings_tls_import">.crt &amp; .key İçe Aktar</string>
+    <string name="settings_tls_pick_key">Sertifika yüklendi — şimdi eşleşen özel anahtarı (.key / .pem) seçin.</string>
+    <string name="settings_tls_regenerated">Yeni kendinden imzalı TLS sertifikası oluşturuldu</string>
+    <string name="settings_tls_exported">Genel sertifika (.crt) dışa aktarıldı</string>
+    <string name="settings_tls_imported">Özel TLS sertifikası içe aktarıldı</string>
+    <string name="settings_tls_failed">TLS sertifika hatası: %1$s</string>
+
+    <!-- Tier 4: Thermal / Battery Guard & Crash Recovery Stats -->
+    <string name="settings_thermal_guard_title">Isı Koruması</string>
+    <string name="settings_thermal_guard_desc">Cihaz ağır termal kısıtlamaya girerse veya pil sıcaklığı limite ulaşırsa sunucuyu otomatik duraklatır (−4°C düşüşte devam eder).</string>
+    <string name="settings_thermal_limit">Maks. pil sıcaklığı:</string>
+    <string name="settings_battery_guard_title">Düşük Pil Koruması</string>
+    <string name="settings_battery_guard_desc">Şarjda değilken pil eşiğin altına inerse otomatik duraklatır (pilsiz TV kutularında atlanır; şarjda veya +%5\'te devam eder).</string>
+    <string name="settings_battery_limit">Altında duraklat:</string>
+    <string name="settings_recovery_title">Cihaz Sağlığı ve Kurtarma İstatistikleri</string>
+    <string name="settings_recovery_summary">Başlatma: %1$d • Beklenmedik kurtarma: %2$d</string>
+    <string name="settings_recovery_last">Son kurtarma: %1$s (%2$s)</string>
+    <string name="settings_recovery_none">Beklenmedik yeniden başlatma kaydı yok.</string>
+    <string name="settings_recovery_reset">İstatistikleri Sıfırla</string>
+    <string name="settings_recovery_reset_done">Kurtarma istatistikleri sıfırlandı</string>
+    <string name="health_chip_battery">Pil %1$d%%</string>
+    <string name="health_chip_charging">Şarj %1$d%%</string>
+    <string name="health_chip_ac">Priz Gücü</string>
+    <string name="health_chip_temp">%1$.1f°C</string>
+    <string name="health_chip_recoveries">Kurtarma: %1$d</string>
 </resources>

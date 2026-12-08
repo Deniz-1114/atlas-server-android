@@ -79,3 +79,41 @@ func TestTier3LogCapacitySecurityConfigAndUIPrefs(t *testing.T) {
 	SetUIPrefs("light", "ocean", "en")
 	SetUIPrefs("dark", "coral", "tr")
 }
+
+func TestTier4TLSAdminTokenMediaAndRadioBindings(t *testing.T) {
+	tmp := t.TempDir()
+
+	SetAdminToken("tok-test-123")
+	SetTLSConfig(true)
+	SetExtraMediaDir("")
+	t.Cleanup(func() {
+		SetAdminToken("")
+		SetTLSConfig(false)
+	})
+
+	certJSON, err := RegenerateTLSCert(tmp, "100.64.9.9")
+	if err != nil || !strings.Contains(certJSON, `"exists":true`) || !strings.Contains(certJSON, "100.64.9.9") {
+		t.Fatalf("RegenerateTLSCert failed: err=%v json=%s", err, certJSON)
+	}
+	if pem, err := GetTLSCertPEM(tmp); err != nil || !strings.Contains(pem, "BEGIN CERTIFICATE") {
+		t.Fatalf("GetTLSCertPEM failed: err=%v", err)
+	}
+	if info := GetTLSCertInfo(tmp); !strings.Contains(info, `"fingerprint_sha256"`) {
+		t.Fatalf("unexpected GetTLSCertInfo: %s", info)
+	}
+
+	if got := ListLocalMedia(tmp); got != "[]" {
+		t.Fatalf("expected empty local media list, got %s", got)
+	}
+	stJSON, err := AddRadioStation(tmp, "Test Ambient", "https://example.org/radio.mp3", "Ambient", "TR")
+	if err != nil || !strings.Contains(stJSON, `"Test Ambient"`) {
+		t.Fatalf("AddRadioStation failed: err=%v json=%s", err, stJSON)
+	}
+	if err := SetRadioStationEnabled(tmp, "trt_fm", false); err != nil {
+		t.Fatalf("SetRadioStationEnabled failed: %v", err)
+	}
+	stations := ListRadioStations(tmp)
+	if !strings.Contains(stations, "Test Ambient") {
+		t.Fatalf("expected added radio station in list: %s", stations)
+	}
+}

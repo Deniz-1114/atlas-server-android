@@ -159,3 +159,69 @@ func TestLANBasicAuthRateLimiting(t *testing.T) {
 		t.Fatalf("expected 204 after lockout expiry, got %d", wAfter.Code)
 	}
 }
+
+func TestAdminTokenMiddlewareReadOnlyVsAdmin(t *testing.T) {
+	now := time.Unix(1765000000, 0)
+	limiter := NewAuthRateLimiter(2, 5*time.Minute, 2*time.Minute)
+	limiter.nowFn = func() time.Time { return now }
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h := AdminTokenMiddleware("super-secret-token-123", limiter, next)
+
+	tests := []struct {
+		name   string
+		method string
+		target string
+		remote string
+		header map[string]string
+		want   int
+	}{
+		{"read live.m3u allowed", http.MethodGet, "/live.m3u", "192.168.1.20:1000", nil, http.StatusOK},
+		{"read radio.m3u allowed", http.MethodGet, "/radio.m3u", "192.168.1.20:1000", nil, http.StatusOK},
+		{"read media.m3u allowed", http.MethodGet, "/media.m3u", "192.168.1.20:1000", nil, http.StatusOK},
+		{"read api status allowed", http.MethodGet, "/api/status", "192.168.1.20:1000", nil, http.StatusOK},
+		{"read webdav PROPFIND allowed", "PROPFIND", "/dav/", "192.168.1.20:1000", nil, http.StatusOK},
+		{"CORS OPTIONS allowed", http.MethodOptions, "/api/live/reload", "192.168.1.20:1000", nil, http.StatusOK},
+		{"loopback POST reload allowed", http.MethodPost, "/api/live/reload", "127.0.0.1:1000", nil, http.StatusOK},
+		{"LAN POST reload blocked without token", http.MethodPost, "/api/live/reload", "192.168.1.20:1000", nil, http.StatusForbidden},
+		{"LAN GET backup blocked without token", http.MethodGet, "/api/backup", "192.168.1.20:1000", nil, http.StatusForbidden},
+		{"LAN PUT extra-sources blocked without token", http.MethodPut, "/api/live/extra-sources", "192.168.1.20:1000", nil, http.StatusForbidden},
+		{"LAN DELETE radio blocked without token", http.MethodDelete, "/api/radio/custom-1", "192.168.1.20:1000", nil, http.StatusForbidden},
+		{"LAN WebDAV MKCOL blocked without token", "MKCOL", "/dav/Watchlist/Matrix", "192.168.1.20:1000", nil, http.StatusForbidden},
+		{"LAN POST reload with X-Atlas-Token allowed", http.MethodPost, "/api/live/reload", "192.168.1.20:1000", map[string]string{"X-Atlas-Token": "super-secret-token-123"}, http.StatusOK},
+		{"LAN POST reload with Basic + X-Atlas-Token allowed", http.MethodPost, "/api/live/reload", "192.168.1.20:1000", map[string]string{"Authorization": "Basic YXRsYXM6c2VjcmV0", "X-Atlas-Token": "super-secret-token-123"}, http.StatusOK},
+		{"LAN POST reload with Bearer allowed", http.MethodPost, "/api/live/reload", "192.168.1.20:1000", map[string]string{"Authorization": "Bearer super-secret-token-123"}, http.StatusOK},
+		{"LAN GET backup with query token allowed", http.MethodGet, "/api/backup?download=1&token=super-secret-token-123", "192.168.1.20:1000", nil, http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.target, nil)
+			req.RemoteAddr = tc.remote
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d (body=%s)", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+
+	// Bad tokens trigger rate limiter on 2nd failure
+	for i := 1; i <= 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/live/reload", nil)
+		req.RemoteAddr = "192.168.1.77:5000"
+		req.Header.Set("X-Atlas-Token", "wrong-token")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		want := http.StatusForbidden
+		if i == 2 {
+			want = http.StatusTooManyRequests
+		}
+		if w.Code != want {
+			t.Fatalf("bad token %d: got %d, want %d", i, w.Code, want)
+		}
+	}
+}

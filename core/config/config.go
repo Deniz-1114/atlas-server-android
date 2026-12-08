@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	AppVersion        = "1.1.0"
 	DefaultHost       = "0.0.0.0"
 	DefaultPort       = 8085
 	DefaultUserAgent  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -49,6 +50,8 @@ type Config struct {
 	Host              string
 	Port              int
 	BaseURL           string
+	TLSEnabled        bool
+	AdminTokenActive  bool
 	UserAgent         string
 	CatalogTTL        time.Duration
 	DetailsTTL        time.Duration
@@ -98,6 +101,20 @@ func Get() *Config {
 	return globalCfg
 }
 
+// Scheme returns "https" when TLS is enabled, otherwise "http".
+func (c *Config) Scheme() string {
+	if c != nil && c.TLSEnabled {
+		return "https"
+	}
+	return "http"
+}
+
+// SetTLS toggles the URL scheme and recomputes BaseURL for the active host/port.
+func (c *Config) SetTLS(enabled bool) {
+	c.TLSEnabled = enabled
+	c.SetBind(c.Host, c.Port)
+}
+
 // SetBind updates the host and port and recomputes BaseURL.
 // Wildcard bind addresses (0.0.0.0, ::, empty) are not connectable, so the
 // client-facing BaseURL (written into .strm files) falls back to 127.0.0.1.
@@ -109,7 +126,7 @@ func (c *Config) SetBind(host string, port int) {
 	case "", "0.0.0.0", "::", "[::]":
 		publicHost = "127.0.0.1"
 	}
-	c.BaseURL = fmt.Sprintf("http://%s:%d", publicHost, port)
+	c.BaseURL = fmt.Sprintf("%s://%s:%d", c.Scheme(), publicHost, port)
 }
 
 // LANInfo holds detected local network / Hotspot addresses for connecting from tablets, phones, and TVs.
@@ -122,6 +139,11 @@ type LANInfo struct {
 // DetectLANAddresses discovers the active physical Wi-Fi / LAN / Hotspot IPv4 address
 // (ignoring virtual bridges like bridge0, bridge100, utun, vmnet, docker).
 func DetectLANAddresses(port int) LANInfo {
+	return DetectLANAddressesWithScheme(port, false)
+}
+
+// DetectLANAddressesWithScheme works like DetectLANAddresses but uses https:// when useTLS is true.
+func DetectLANAddressesWithScheme(port int, useTLS bool) LANInfo {
 	info := LANInfo{
 		AllIPs: []string{},
 	}
@@ -188,7 +210,11 @@ func DetectLANAddresses(port int) LANInfo {
 	if info.PrimaryIP == "" {
 		info.PrimaryIP = "127.0.0.1"
 	}
-	info.PrimaryURL = fmt.Sprintf("http://%s:%d", info.PrimaryIP, port)
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	info.PrimaryURL = fmt.Sprintf("%s://%s:%d", scheme, info.PrimaryIP, port)
 
 	return info
 }

@@ -61,6 +61,10 @@ class AtlasTileService : TileService() {
                 val hostLabel = extractHostPort(status.lanUrl.ifBlank { status.baseUrl })
                 subtitleText = hostLabel.ifBlank { ":${status.port}" }
             }
+            status.phase == ServerPhase.PAUSED -> {
+                tile.state = Tile.STATE_INACTIVE
+                subtitleText = getString(R.string.status_paused)
+            }
             status.phase == ServerPhase.STARTING -> {
                 tile.state = Tile.STATE_UNAVAILABLE
                 subtitleText = getString(R.string.status_starting)

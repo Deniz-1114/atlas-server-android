@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"anthology-dav/auth"
 	"anthology-dav/config"
 	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -36,8 +38,11 @@ type Options struct {
 	DBPath         string
 	AccessUsername string
 	AccessPassword string
+	AdminToken     string
 	IPAllowlist    string
 	AuthRateLimit  bool
+	TLSEnabled     bool
+	ExtraMediaDir  string
 }
 
 // Instance represents a running Anthology server.
@@ -72,6 +77,8 @@ func Start(opts Options) (*Instance, error) {
 		port = config.DefaultPort
 	}
 
+	cfg.TLSEnabled = opts.TLSEnabled
+	cfg.AdminTokenActive = strings.TrimSpace(opts.AdminToken) != ""
 	cfg.SetBind(host, port)
 	if opts.PublicURL != "" {
 		cfg.SetPublicURL(opts.PublicURL)
@@ -86,7 +93,9 @@ func Start(opts Options) (*Instance, error) {
 		}
 		live.SetEPGCacheDir(filepath.Join(opts.DataDir, "epg"))
 		live.SetDataDir(opts.DataDir)
+		media.SetDataDir(opts.DataDir)
 	}
+	media.SetExtraMediaDir(opts.ExtraMediaDir)
 	if opts.WatchlistPath != "" {
 		cfg.WatchlistPath = opts.WatchlistPath
 	}
@@ -239,6 +248,13 @@ func Start(opts Options) (*Instance, error) {
 	mux.HandleFunc("/playlist.m3u", webHandler.HandlePlaylistM3U)
 	mux.HandleFunc("/playlist.m3u8", webHandler.HandlePlaylistM3U)
 
+	// Local Media & Music Server + Internet Radio endpoints
+	mux.HandleFunc("/media.m3u", webHandler.HandleMediaM3U)
+	mux.HandleFunc("/media.m3u8", webHandler.HandleMediaM3U)
+	mux.HandleFunc("/media/file/", webHandler.HandleMediaFile)
+	mux.HandleFunc("/radio.m3u", webHandler.HandleRadioM3U)
+	mux.HandleFunc("/radio.m3u8", webHandler.HandleRadioM3U)
+
 	// API endpoints
 	mux.HandleFunc("/api/", webHandler.HandleAPI)
 
@@ -248,7 +264,9 @@ func Start(opts Options) (*Instance, error) {
 		libCount := len(config.Library().All())
 		liveCount := len(live.GetChannels(r.Context()))
 		liveStats := live.GetCatalogStats()
-		lan := config.DetectLANAddresses(cfg.Port)
+		localMediaCount := len(media.ListItems(""))
+		radioCount := media.CountEnabledRadioStations()
+		lan := config.DetectLANAddressesWithScheme(cfg.Port, cfg.TLSEnabled)
 		var provList []map[string]string
 		for _, p := range all {
 			provList = append(provList, map[string]string{
@@ -260,16 +278,23 @@ func Start(opts Options) (*Instance, error) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":                     "ok",
+			"version":                    config.AppVersion,
+			"tls_enabled":                cfg.TLSEnabled,
+			"admin_token_required":       cfg.AdminTokenActive,
 			"provider_count":             len(all),
 			"library_count":              libCount,
 			"live_channels_count":        liveCount,
 			"extra_backups_count":        liveStats.ExtraBackups,
 			"extra_channels_count":       liveStats.ExtraChannels,
 			"active_extra_sources_count": liveStats.ActiveSources,
+			"local_media_count":          localMediaCount,
+			"radio_stations_count":       radioCount,
 			"webdav_url":                 lan.PrimaryURL + "/dav/",
 			"live_webdav_url":            lan.PrimaryURL + "/dav/" + vfs.FolderLiveTV + "/",
 			"playlist_url":               lan.PrimaryURL + "/playlist.m3u",
 			"live_playlist_url":          lan.PrimaryURL + "/live.m3u",
+			"media_playlist_url":         lan.PrimaryURL + "/media.m3u",
+			"radio_playlist_url":         lan.PrimaryURL + "/radio.m3u",
 			"epg_url":                    lan.PrimaryURL + "/guide.xml.gz",
 			"web_ui_url":                 lan.PrimaryURL + "/",
 			"lan":                        lan,
@@ -312,7 +337,7 @@ func Start(opts Options) (*Instance, error) {
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
 		mux.ServeHTTP(sw, r)
 		dur := time.Since(start)
-		if strings.HasPrefix(r.URL.Path, "/stream") || strings.HasPrefix(r.URL.Path, "/live") || strings.HasPrefix(r.URL.Path, "/proxy") || strings.HasPrefix(r.URL.Path, "/playlist") || (strings.HasPrefix(r.URL.Path, "/dav") && r.Method != "PROPFIND") {
+		if strings.HasPrefix(r.URL.Path, "/stream") || strings.HasPrefix(r.URL.Path, "/live") || strings.HasPrefix(r.URL.Path, "/media") || strings.HasPrefix(r.URL.Path, "/radio") || strings.HasPrefix(r.URL.Path, "/proxy") || strings.HasPrefix(r.URL.Path, "/playlist") || (strings.HasPrefix(r.URL.Path, "/dav") && r.Method != "PROPFIND") {
 			log.Printf("[REQ] %s %s -> %d (%v) Range=%q UA=%s", r.Method, r.URL.RequestURI(), sw.code, dur, r.Header.Get("Range"), r.UserAgent())
 		}
 	})
@@ -322,14 +347,49 @@ func Start(opts Options) (*Instance, error) {
 		return nil, err
 	}
 
-	ln, err := net.Listen("tcp", cfg.Addr())
+	var tlsCert tls.Certificate
+	var tlsInfo TLSCertInfo
+	if opts.TLSEnabled {
+		tlsDataDir := opts.DataDir
+		if tlsDataDir == "" {
+			tlsDataDir = filepath.Dir(cfg.LibraryPath)
+		}
+		tlsCert, tlsInfo, err = EnsureTLSCertificate(tlsDataDir)
+		if err != nil {
+			return nil, fmt.Errorf("HTTPS/TLS initialization failed: %w", err)
+		}
+	}
+
+	rawLn, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return nil, err
 	}
+	var ln net.Listener = rawLn
+	if opts.TLSEnabled {
+		tlsCfg := &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{tlsCert},
+		}
+		ln = tls.NewListener(rawLn, tlsCfg)
+		certMode := "self-signed"
+		if tlsInfo.Custom {
+			certMode = "custom"
+		}
+		log.Printf("[TLS] HTTPS enabled (%s cert, SHA-256 %s, %d SANs)", certMode, tlsInfo.FingerprintSHA256, len(tlsInfo.SANs))
+	}
+
+	var sharedLimiter *auth.AuthRateLimiter
+	if opts.AuthRateLimit {
+		sharedLimiter = auth.NewAuthRateLimiter(0, 0, 0)
+	}
 
 	var requestHandler http.Handler = loggingHandler
+	if tok := strings.TrimSpace(opts.AdminToken); tok != "" {
+		requestHandler = auth.AdminTokenMiddleware(tok, sharedLimiter, requestHandler)
+		log.Printf("[AUTH] Admin API token enabled (mutating API & WebDAV routes require X-Atlas-Token or Bearer)")
+	}
 	if opts.AccessUsername != "" && opts.AccessPassword != "" {
-		requestHandler = auth.LANBasicAuthMiddlewareWithRateLimit(opts.AccessUsername, opts.AccessPassword, opts.AuthRateLimit, requestHandler)
+		requestHandler = auth.LANBasicAuthMiddlewareWithLimiter(opts.AccessUsername, opts.AccessPassword, sharedLimiter, requestHandler)
 	}
 	if len(allowedNets) > 0 {
 		requestHandler = auth.IPAllowlistMiddleware(allowedNets, requestHandler)
@@ -351,14 +411,16 @@ func Start(opts Options) (*Instance, error) {
 	}
 	live.StartAutoRefreshLoop(bgCtx)
 
-	lan := config.DetectLANAddresses(cfg.Port)
+	lan := config.DetectLANAddressesWithScheme(cfg.Port, cfg.TLSEnabled)
 	log.Printf("================================================================")
-	log.Printf("Anthology WebDAV started on %s", cfg.BaseURL)
+	log.Printf("Atlas Server v%s started on %s", config.AppVersion, cfg.BaseURL)
 	log.Printf("Web UI (Local):       %s/", cfg.BaseURL)
 	log.Printf("Web UI (LAN/Tablet):  %s/", lan.PrimaryURL)
 	log.Printf("WebDAV Root (LAN):    %s/dav/", lan.PrimaryURL)
 	log.Printf("VLC M3U Playlist:     %s/playlist.m3u", lan.PrimaryURL)
 	log.Printf("Live TV M3U Playlist: %s/live.m3u", lan.PrimaryURL)
+	log.Printf("Local Media Playlist: %s/media.m3u", lan.PrimaryURL)
+	log.Printf("Internet Radio M3U:   %s/radio.m3u", lan.PrimaryURL)
 	log.Printf("XMLTV EPG Guide:      %s/guide.xml.gz", lan.PrimaryURL)
 	log.Printf("Registered Providers: %d", providers.Count())
 	log.Printf("Library Items Count:  %d", len(config.Library().All()))
@@ -429,5 +491,5 @@ func (i *Instance) LANURL() string {
 	if i == nil || i.cfg == nil {
 		return ""
 	}
-	return config.DetectLANAddresses(i.cfg.Port).PrimaryURL
+	return config.DetectLANAddressesWithScheme(i.cfg.Port, i.cfg.TLSEnabled).PrimaryURL
 }

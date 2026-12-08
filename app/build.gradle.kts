@@ -8,7 +8,7 @@ plugins {
 val atlasVersionCode: Int = (
     (project.findProperty("ATLAS_VERSION_CODE") as String?)
         ?: System.getenv("ATLAS_VERSION_CODE")
-    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 2
+    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 10100
 
 val atlasVersionName: String = (
     (project.findProperty("ATLAS_VERSION_NAME") as String?)

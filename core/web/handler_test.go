@@ -14,6 +14,7 @@ import (
 	"anthology-dav/auth"
 	"anthology-dav/config"
 	"anthology-dav/live"
+	"anthology-dav/media"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -433,4 +434,74 @@ func TestTier3UIPrefsSyncAPI(t *testing.T) {
 		t.Fatalf("expected ui_prefs inside /api/status (%d)", wSt.Code)
 	}
 }
+
+func TestTier4MediaRadioAndHTTPSBaseURL(t *testing.T) {
+	cfg, _, h, _ := setupTestServer(t, false)
+	tmp := filepath.Dir(cfg.LibraryPath)
+	media.SetDataDir(tmp)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", h.HandleAPI)
+	mux.HandleFunc("/media.m3u", h.HandleMediaM3U)
+	mux.HandleFunc("/media/file/", h.HandleMediaFile)
+	mux.HandleFunc("/radio.m3u", h.HandleRadioM3U)
+
+	// Upload a local audio file via raw body + X-File-Name
+	reqUp := httptest.NewRequest(http.MethodPost, "/api/media/upload", strings.NewReader("FAKE-MP3-CONTENT-1234567890"))
+	reqUp.Header.Set("X-File-Name", "track 01.mp3")
+	wUp := httptest.NewRecorder()
+	mux.ServeHTTP(wUp, reqUp)
+	if wUp.Code != http.StatusCreated {
+		t.Fatalf("upload failed (%d): %s", wUp.Code, wUp.Body.String())
+	}
+	var upResp struct {
+		Item media.Item `json:"item"`
+	}
+	if err := json.Unmarshal(wUp.Body.Bytes(), &upResp); err != nil || upResp.Item.ID == "" {
+		t.Fatalf("invalid upload response: %s", wUp.Body.String())
+	}
+
+	// Verify HTTP Range serving on /media/file/{id}
+	reqRange := httptest.NewRequest(http.MethodGet, "/media/file/"+upResp.Item.ID+"/track%2001.mp3", nil)
+	reqRange.Header.Set("Range", "bytes=0-7")
+	wRange := httptest.NewRecorder()
+	mux.ServeHTTP(wRange, reqRange)
+	if wRange.Code != http.StatusPartialContent || wRange.Body.String() != "FAKE-MP3" {
+		t.Fatalf("expected 206 'FAKE-MP3', got %d %q", wRange.Code, wRange.Body.String())
+	}
+
+	// Verify HTTPS scheme propagates into /media.m3u when TLSEnabled is true
+	cfg.TLSEnabled = true
+	reqM3U := httptest.NewRequest(http.MethodGet, "https://192.168.1.44:8085/media.m3u", nil)
+	reqM3U.Host = "192.168.1.44:8085"
+	wM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wM3U, reqM3U)
+	if wM3U.Code != http.StatusOK || !strings.Contains(wM3U.Body.String(), "https://192.168.1.44:8085/media/file/") {
+		t.Fatalf("expected https URL in media.m3u (%d):\n%s", wM3U.Code, wM3U.Body.String())
+	}
+
+	// Add + list + M3U + delete internet radio station
+	reqAdd := httptest.NewRequest(http.MethodPost, "/api/radio", strings.NewReader(`{"name":"Jazz FM Test","url":"https://example.org/jazz.aac","genre":"Jazz","country":"BG"}`))
+	wAdd := httptest.NewRecorder()
+	mux.ServeHTTP(wAdd, reqAdd)
+	if wAdd.Code != http.StatusCreated {
+		t.Fatalf("POST /api/radio failed (%d): %s", wAdd.Code, wAdd.Body.String())
+	}
+	reqRM3U := httptest.NewRequest(http.MethodGet, "/radio.m3u", nil)
+	wRM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wRM3U, reqRM3U)
+	if wRM3U.Code != http.StatusOK || !strings.Contains(wRM3U.Body.String(), "https://example.org/jazz.aac") {
+		t.Fatalf("expected custom station in /radio.m3u:\n%s", wRM3U.Body.String())
+	}
+
+	// Status reports v1.1.0 and Tier 4 counters
+	reqSt := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	wSt := httptest.NewRecorder()
+	mux.ServeHTTP(wSt, reqSt)
+	body := wSt.Body.String()
+	if !strings.Contains(body, `"version":"1.1.0"`) || !strings.Contains(body, `"tls_enabled":true`) || !strings.Contains(body, `"local_media_count":1`) {
+		t.Fatalf("unexpected /api/status body: %s", body)
+	}
+}
+
 
