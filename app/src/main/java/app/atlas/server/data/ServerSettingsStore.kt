@@ -38,6 +38,8 @@ class ServerSettingsStore(private val context: Context) {
         private val KEY_CUSTOM_EPG_URLS = stringPreferencesKey("custom_epg_urls_json")
         private val KEY_AUTO_REFRESH_HOURS = intPreferencesKey("auto_refresh_hours")
         private val KEY_AUTO_HEALTH_CHECK = booleanPreferencesKey("auto_health_check")
+        private val KEY_LAN_IP_ALLOWLIST = stringPreferencesKey("lan_ip_allowlist")
+        private val KEY_AUTH_RATE_LIMIT = booleanPreferencesKey("auth_rate_limit_enabled")
 
         private val VALID_THEMES = setOf("dark", "light")
         private val VALID_PALETTES = setOf("coral", "ocean", "forest", "violet")
@@ -104,7 +106,9 @@ class ServerSettingsStore(private val context: Context) {
             enabledEpgRegions = epgRegions,
             customEpgUrls = customEpgUrls,
             autoRefreshHours = normalizeAutoRefreshHours(prefs[KEY_AUTO_REFRESH_HOURS] ?: 12),
-            autoHealthCheck = prefs[KEY_AUTO_HEALTH_CHECK] ?: false
+            autoHealthCheck = prefs[KEY_AUTO_HEALTH_CHECK] ?: false,
+            lanIpAllowlist = prefs[KEY_LAN_IP_ALLOWLIST].orEmpty(),
+            authRateLimitEnabled = prefs[KEY_AUTH_RATE_LIMIT] ?: true
         )
     }
 
@@ -285,6 +289,18 @@ class ServerSettingsStore(private val context: Context) {
         return getSettings().toExtraSourcesConfig()
     }
 
+    suspend fun updateLanIpAllowlist(allowlist: String) {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_LAN_IP_ALLOWLIST] = allowlist.trim()
+        }
+    }
+
+    suspend fun updateAuthRateLimit(enabled: Boolean) {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_AUTH_RATE_LIMIT] = enabled
+        }
+    }
+
     suspend fun applyAndroidBackupSettings(backup: AndroidBackupSettings) {
         context.serverDataStore.edit { prefs ->
             prefs[KEY_BIND_LAN] = backup.bindLan
@@ -298,6 +314,10 @@ class ServerSettingsStore(private val context: Context) {
             if (backup.colorPalette in VALID_PALETTES) {
                 prefs[KEY_COLOR_PALETTE] = backup.colorPalette
             }
+            if (validateIpAllowlist(backup.lanIpAllowlist) == null) {
+                prefs[KEY_LAN_IP_ALLOWLIST] = backup.lanIpAllowlist.trim()
+            }
+            prefs[KEY_AUTH_RATE_LIMIT] = backup.authRateLimitEnabled
             if (backup.credentialsIncluded) {
                 prefs[KEY_AUTH_ENABLED] = backup.authEnabled
                 prefs[KEY_LAN_USERNAME] = backup.lanUsername.trim()

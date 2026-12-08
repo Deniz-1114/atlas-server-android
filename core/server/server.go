@@ -36,6 +36,8 @@ type Options struct {
 	DBPath         string
 	AccessUsername string
 	AccessPassword string
+	IPAllowlist    string
+	AuthRateLimit  bool
 }
 
 // Instance represents a running Anthology server.
@@ -315,6 +317,11 @@ func Start(opts Options) (*Instance, error) {
 		}
 	})
 
+	allowedNets, err := auth.ParseIPAllowlist(opts.IPAllowlist)
+	if err != nil {
+		return nil, err
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return nil, err
@@ -322,7 +329,11 @@ func Start(opts Options) (*Instance, error) {
 
 	var requestHandler http.Handler = loggingHandler
 	if opts.AccessUsername != "" && opts.AccessPassword != "" {
-		requestHandler = auth.LANBasicAuthMiddleware(opts.AccessUsername, opts.AccessPassword, requestHandler)
+		requestHandler = auth.LANBasicAuthMiddlewareWithRateLimit(opts.AccessUsername, opts.AccessPassword, opts.AuthRateLimit, requestHandler)
+	}
+	if len(allowedNets) > 0 {
+		requestHandler = auth.IPAllowlistMiddleware(allowedNets, requestHandler)
+		log.Printf("[AUTH] LAN IP allowlist enabled (%d rule(s)); loopback always allowed", len(allowedNets))
 	}
 	srv := &http.Server{
 		Addr:              cfg.Addr(),

@@ -45,6 +45,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobile.Mobile
 import java.io.File
+import java.util.Locale
 
 class AtlasServerService : Service() {
 
@@ -184,6 +185,16 @@ class AtlasServerService : Service() {
                 syncExtraSources(applicationContext, settings.toExtraSourcesConfig())
             }
 
+            Mobile.setLANSecurityConfig(
+                settings.lanIpAllowlist.trim(),
+                settings.authRateLimitEnabled
+            )
+            syncUiPrefs(
+                themeMode = settings.themeMode,
+                colorPalette = settings.colorPalette,
+                language = Locale.getDefault().language
+            )
+
             Mobile.startServerWithAuth(
                 filesDir.absolutePath,
                 settings.bindHost,
@@ -199,7 +210,9 @@ class AtlasServerService : Service() {
             val lan = if (settings.bindLan) Mobile.getLANURL() else ""
             val authNote = when {
                 !settings.bindLan -> "localhost-only"
+                settings.effectiveAuthActive && settings.lanIpAllowlist.isNotBlank() -> "LAN + Basic Auth + IP allowlist"
                 settings.effectiveAuthActive -> "LAN + Basic Auth"
+                settings.lanIpAllowlist.isNotBlank() -> "LAN + IP allowlist"
                 else -> "LAN (open)"
             }
             Mobile.appendLog("Listening on ${settings.bindHost}:${settings.port} ($authNote)")
@@ -217,6 +230,7 @@ class AtlasServerService : Service() {
             )
             _state.value = runningStatus
             updateRunningNotification(runningStatus)
+            AtlasTileService.requestSync(applicationContext)
         } catch (e: Exception) {
             unregisterNetworkCallback()
             releaseLocks()
@@ -230,6 +244,7 @@ class AtlasServerService : Service() {
                 keepAwakeActive = false,
                 error = message
             )
+            AtlasTileService.requestSync(applicationContext)
             postAlertNotification(getString(R.string.notif_error, message))
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -239,6 +254,7 @@ class AtlasServerService : Service() {
     private fun stopEngineLocked(nextPhase: ServerPhase, error: String?) {
         val prev = _state.value
         _state.value = prev.copy(phase = ServerPhase.STOPPING, error = null)
+        AtlasTileService.requestSync(applicationContext)
         unregisterNetworkCallback()
         runCatching {
             if (Mobile.isRunning()) {
@@ -257,6 +273,7 @@ class AtlasServerService : Service() {
             networkRevision = prev.networkRevision,
             error = error
         )
+        AtlasTileService.requestSync(applicationContext)
     }
 
     private fun registerNetworkCallback() {
@@ -306,6 +323,7 @@ class AtlasServerService : Service() {
                 val label = newLan.ifBlank { current.baseUrl }
                 runCatching { Mobile.appendLog("Network changed — updated URL: $label") }
                 updateRunningNotification(updated)
+                AtlasTileService.requestSync(applicationContext)
             }
         }
     }
@@ -558,6 +576,13 @@ class AtlasServerService : Service() {
             val raw = Mobile.importBackupJSON(context.filesDir.absolutePath, bundleJson)
             return if (raw.isBlank()) BackupRestoreSummary()
             else AtlasJson.decodeFromString(BackupRestoreSummary.serializer(), raw)
+        }
+
+        fun syncUiPrefs(themeMode: String, colorPalette: String, language: String) {
+            runCatching {
+                val normLang = if (language.lowercase(Locale.ROOT).startsWith("en")) "en" else "tr"
+                Mobile.setUIPrefs(themeMode, colorPalette, normLang)
+            }
         }
     }
 }

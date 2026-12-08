@@ -48,9 +48,14 @@ android {
         targetSdk = 35
         versionCode = atlasVersionCode
         versionName = atlasVersionName
+    }
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -104,6 +109,23 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+val abiVersionOffsets = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2
+)
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }
+            val offset = abiFilter?.identifier?.let { abiVersionOffsets[it] } ?: 0
+            output.versionCode.set(atlasVersionCode * 10 + offset)
         }
     }
 }

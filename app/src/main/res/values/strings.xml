@@ -139,6 +139,15 @@
     <string name="settings_show_password">Show password</string>
     <string name="settings_hide_password">Hide password</string>
     <string name="settings_auth_note">HTTP Basic Auth is not encrypted over plain HTTP. Use only on trusted Wi-Fi or Tailscale networks. Saving new credentials restarts the server if active.</string>
+    <string name="settings_rate_limit_title">Rate-limit failed logins</string>
+    <string name="settings_rate_limit_desc">Temporarily block a LAN IP (HTTP 429) for 5 minutes after 10 wrong Basic Auth attempts.</string>
+    <string name="settings_allowlist_label">LAN IP allowlist (optional)</string>
+    <string name="settings_allowlist_placeholder">192.168.1.0/24, 100.64.0.0/10</string>
+    <string name="settings_allowlist_hint">Comma-separated IPs or CIDRs. Leave empty to allow all LAN clients. Localhost (127.0.0.1 / ::1) is always allowed.</string>
+    <string name="settings_allowlist_invalid">Invalid IP or CIDR entry: %1$s</string>
+    <string name="settings_allowlist_saved">LAN IP allowlist saved.</string>
+    <string name="action_save_allowlist">Save Allowlist</string>
+    <string name="settings_allowlist_tailscale">Tailscale</string>
     <string name="settings_auth_invalid">Username must be 1–64 letters, digits, ., _, or -. Password must be 8–128 characters.</string>
     <string name="settings_auth_saved">Credentials saved.</string>
     <string name="settings_auth_need_creds">Save a valid username and password before enabling authentication.</string>
@@ -216,11 +225,27 @@
 
     <!-- Logs -->
     <string name="logs_title">Server Logs</string>
-    <string name="logs_subtitle">Live output from the embedded anthology-dav engine (last 250 lines).</string>
+    <string name="logs_subtitle">Live output from the embedded anthology-dav engine (up to 2,000 lines).</string>
+    <string name="logs_search_label">Search logs…</string>
+    <string name="logs_clear_search_cd">Clear search</string>
+    <string name="logs_filter_all">All</string>
+    <string name="logs_filter_errors">Errors</string>
+    <string name="logs_filter_live">Live / EPG</string>
+    <string name="logs_filter_auth">Auth</string>
+    <string name="logs_filter_sched">Schedule</string>
+    <string name="logs_count_shown">Showing %1$d of %2$d lines</string>
+    <string name="logs_no_matches">No log lines match the current filter.</string>
     <string name="logs_autoscroll">Auto-scroll</string>
+    <string name="logs_export">Export .log</string>
+    <string name="logs_exported">Logs exported successfully.</string>
+    <string name="logs_export_failed">Failed to export logs: %1$s</string>
     <string name="logs_empty">No log entries yet. Start the server to see live activity.</string>
     <string name="logs_copied">Logs copied to clipboard.</string>
     <string name="logs_cleared">Logs cleared.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_label">Atlas Server</string>
+    <string name="qs_tile_stopped">Stopped</string>
 
     <!-- Feedback -->
     <string name="copied_label">Copied: %1$s</string>

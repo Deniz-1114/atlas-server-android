@@ -5,6 +5,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URI
 import java.security.SecureRandom
 import java.util.Locale
@@ -218,7 +221,9 @@ data class AndroidBackupSettings(
     @SerialName("keep_awake") val keepAwake: Boolean = true,
     @SerialName("theme_mode") val themeMode: String = "dark",
     @SerialName("color_palette") val colorPalette: String = "coral",
-    @SerialName("credentials_included") val credentialsIncluded: Boolean = false
+    @SerialName("credentials_included") val credentialsIncluded: Boolean = false,
+    @SerialName("lan_ip_allowlist") val lanIpAllowlist: String = "",
+    @SerialName("auth_rate_limit_enabled") val authRateLimitEnabled: Boolean = true
 )
 
 @Serializable
@@ -292,7 +297,9 @@ data class ServerSettings(
     val enabledEpgRegions: List<String> = emptyList(),
     val customEpgUrls: List<String> = emptyList(),
     val autoRefreshHours: Int = 12,
-    val autoHealthCheck: Boolean = false
+    val autoHealthCheck: Boolean = false,
+    val lanIpAllowlist: String = "",
+    val authRateLimitEnabled: Boolean = true
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"
@@ -330,8 +337,108 @@ data class ServerSettings(
         keepAwake = keepAwake,
         themeMode = themeMode,
         colorPalette = colorPalette,
-        credentialsIncluded = includeCredentials
+        credentialsIncluded = includeCredentials,
+        lanIpAllowlist = lanIpAllowlist,
+        authRateLimitEnabled = authRateLimitEnabled
     )
+}
+
+enum class LogFilterCategory {
+    ALL,
+    ERROR,
+    LIVE,
+    AUTH,
+    SCHED
+}
+
+fun filterServerLogLines(
+    logsText: String,
+    query: String,
+    category: LogFilterCategory
+): List<String> {
+    if (logsText.isBlank()) return emptyList()
+    val needle = query.trim().lowercase(Locale.ROOT)
+    return logsText.split('\n').filter { line ->
+        if (line.isEmpty()) return@filter false
+        val catMatch = when (category) {
+            LogFilterCategory.ALL -> true
+            LogFilterCategory.ERROR ->
+                line.contains("[ERR]", ignoreCase = true) ||
+                    line.contains("[FATAL]", ignoreCase = true) ||
+                    line.contains("[WARN]", ignoreCase = true) ||
+                    line.contains("error:", ignoreCase = true)
+            LogFilterCategory.LIVE ->
+                line.contains("[LIVE]", ignoreCase = true) ||
+                    line.contains("[EPG]", ignoreCase = true) ||
+                    line.contains("[EXTRA]", ignoreCase = true) ||
+                    line.contains("[HEALTH]", ignoreCase = true)
+            LogFilterCategory.AUTH ->
+                line.contains("[AUTH]", ignoreCase = true)
+            LogFilterCategory.SCHED ->
+                line.contains("[SCHED]", ignoreCase = true) ||
+                    line.contains("[SERVICE]", ignoreCase = true)
+        }
+        catMatch && (needle.isEmpty() || line.lowercase(Locale.ROOT).contains(needle))
+    }
+}
+
+private val IPV4_LITERAL_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
+/**
+ * Validates comma/semicolon/whitespace-separated IPv4/IPv6 addresses or CIDR ranges.
+ * Returns null if valid (or blank), otherwise returns the first invalid token.
+ */
+fun validateIpAllowlist(raw: String): String? {
+    val tokens = raw.split(',', ';', '\n', '\r', '\t', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    for (tok in tokens) {
+        val slash = tok.indexOf('/')
+        val hostPart = (if (slash >= 0) tok.substring(0, slash) else tok).trim('[', ']')
+        val prefixPart = if (slash >= 0) tok.substring(slash + 1) else null
+        if (hostPart.isEmpty()) return tok
+
+        val v4Match = IPV4_LITERAL_REGEX.matchEntire(hostPart)
+        if (v4Match != null) {
+            val validOctets = (1..4).all { idx ->
+                val n = v4Match.groupValues[idx].toIntOrNull()
+                n != null && n in 0..255
+            }
+            if (!validOctets) return tok
+            if (prefixPart != null) {
+                val p = prefixPart.toIntOrNull()
+                if (p == null || p !in 0..32) return tok
+            }
+            continue
+        }
+
+        // Only accept numeric IPv6 literals (must contain ':') so hostnames never trigger DNS lookup.
+        if (!hostPart.contains(':')) return tok
+        val addr = runCatching { InetAddress.getByName(hostPart) }.getOrNull() ?: return tok
+        val maxPrefix = when (addr) {
+            is Inet4Address -> 32
+            is Inet6Address -> 128
+            else -> return tok
+        }
+        if (prefixPart != null) {
+            val p = prefixPart.toIntOrNull()
+            if (p == null || p !in 0..maxPrefix) return tok
+        }
+    }
+    return null
+}
+
+fun toggleAllowlistPreset(currentRaw: String, cidr: String): String {
+    val tokens = currentRaw.split(',', ';', '\n', '\r', '\t', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toMutableList()
+    if (tokens.any { it.equals(cidr, ignoreCase = true) }) {
+        tokens.removeAll { it.equals(cidr, ignoreCase = true) }
+    } else {
+        tokens.add(cidr)
+    }
+    return tokens.joinToString(", ")
 }
 
 enum class ServerPhase {

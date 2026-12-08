@@ -8,6 +8,7 @@ import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
+import app.atlas.server.data.LogFilterCategory
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
 import app.atlas.server.data.SchedulerStatus
@@ -17,7 +18,10 @@ import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.attachAndroidSettingsToBackup
 import app.atlas.server.data.deriveSourceNameFromUrl
 import app.atlas.server.data.extractAndroidSettingsFromBackup
+import app.atlas.server.data.filterServerLogLines
 import app.atlas.server.data.normalizeAutoRefreshHours
+import app.atlas.server.data.toggleAllowlistPreset
+import app.atlas.server.data.validateIpAllowlist
 import app.atlas.server.ui.components.generateQrMatrix
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
@@ -268,5 +272,49 @@ class ServerConfigTest {
         assertEquals("admin", extractedFull!!.lanUsername)
         assertEquals("secret-password", extractedFull.lanPassword)
         assertTrue(extractedFull.authEnabled)
+    }
+
+    @Test
+    fun tier3IpAllowlistValidationPresetsAndLogFiltering() {
+        assertNull(validateIpAllowlist(""))
+        assertNull(validateIpAllowlist("  , \n "))
+        assertNull(validateIpAllowlist("192.168.1.0/24, 100.64.0.5\nfd00::/8"))
+        assertEquals("999.1.2.3", validateIpAllowlist("192.168.1.1, 999.1.2.3"))
+        assertEquals("192.168.1.0/33", validateIpAllowlist("192.168.1.0/33"))
+        assertEquals("example.com", validateIpAllowlist("example.com"))
+        assertEquals("fd00::/129", validateIpAllowlist("fd00::/129"))
+
+        val added = toggleAllowlistPreset("192.168.1.0/24", "100.64.0.0/10")
+        assertEquals("192.168.1.0/24, 100.64.0.0/10", added)
+        val removed = toggleAllowlistPreset(added, "100.64.0.0/10")
+        assertEquals("192.168.1.0/24", removed)
+
+        val sampleLogs = listOf(
+            "[SERVICE] Server starting on 0.0.0.0:8085",
+            "[AUTH] Blocked LAN request from 10.9.9.9",
+            "[LIVE] Merged 42 extra channels",
+            "[ERR] Failed to probe stream timeout",
+            "[SCHED] Next refresh in 12h"
+        ).joinToString("\n")
+
+        assertEquals(5, filterServerLogLines(sampleLogs, "", LogFilterCategory.ALL).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.ERROR).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.LIVE).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "", LogFilterCategory.AUTH).size)
+        assertEquals(2, filterServerLogLines(sampleLogs, "", LogFilterCategory.SCHED).size)
+        assertEquals(1, filterServerLogLines(sampleLogs, "10.9.9.9", LogFilterCategory.AUTH).size)
+        assertEquals(0, filterServerLogLines(sampleLogs, "missing", LogFilterCategory.ALL).size)
+
+        // Backup round-trip includes Tier 3 LAN IP allowlist & auth rate limit flag
+        val settings = ServerSettings(
+            lanIpAllowlist = "192.168.0.0/16, 100.64.0.0/10",
+            authRateLimitEnabled = false
+        )
+        val stub = """{"version":1,"app":"atlas-server","exported_at":1765000000,"extra_sources":{}}"""
+        val extracted = extractAndroidSettingsFromBackup(
+            attachAndroidSettingsToBackup(stub, settings.toBackupSettings(includeCredentials = false))
+        )
+        assertEquals("192.168.0.0/16, 100.64.0.0/10", extracted?.lanIpAllowlist)
+        assertFalse(extracted?.authRateLimitEnabled ?: true)
     }
 }

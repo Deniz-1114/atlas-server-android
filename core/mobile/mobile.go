@@ -13,12 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"anthology-dav/auth"
 	"anthology-dav/live"
 	"anthology-dav/server"
+	"anthology-dav/web"
 )
 
 const (
-	maxLogLines     = 250
+	maxLogLines     = 2000
 	maxLogLineBytes = 2048
 )
 
@@ -83,11 +85,13 @@ func (b *logRingBuffer) Clear() {
 }
 
 var (
-	mu        sync.Mutex
-	instance  *server.Instance
-	startedAt time.Time
-	logOnce   sync.Once
-	logBuf    = &logRingBuffer{}
+	mu            sync.Mutex
+	instance      *server.Instance
+	startedAt     time.Time
+	ipAllowlist   string
+	authRateLimit = true
+	logOnce       sync.Once
+	logBuf        = &logRingBuffer{}
 )
 
 func ensureLogHook() {
@@ -131,6 +135,8 @@ func StartServerWithAuth(dataDir string, host string, port int64, username strin
 		PublicURL:      pubURL,
 		AccessUsername: username,
 		AccessPassword: password,
+		IPAllowlist:    ipAllowlist,
+		AuthRateLimit:  authRateLimit,
 	})
 	if err != nil {
 		log.Printf("[ERR] Failed to start server on %s:%d: %v", host, port, err)
@@ -384,4 +390,23 @@ func ImportBackupJSON(dataDir, bundleJSON string) (string, error) {
 		return "{}", nil
 	}
 	return string(raw), nil
+}
+
+// SetLANSecurityConfig validates and stores the optional LAN IP/CIDR allowlist and Basic Auth rate-limit flag.
+// Changes take effect on the next StartServerWithAuth / restart.
+func SetLANSecurityConfig(allowlist string, rateLimit bool) error {
+	if _, err := auth.ParseIPAllowlist(allowlist); err != nil {
+		return err
+	}
+	mu.Lock()
+	ipAllowlist = strings.TrimSpace(allowlist)
+	authRateLimit = rateLimit
+	mu.Unlock()
+	return nil
+}
+
+// SetUIPrefs live-syncs the Android app's theme ("dark"|"light"), palette ("coral"|"ocean"|"forest"|"violet"),
+// and default language ("tr"|"en") to the embedded Web UI without restarting the server.
+func SetUIPrefs(themeMode string, colorPalette string, language string) {
+	web.SetDefaultUIPrefs(themeMode, colorPalette, language)
 }

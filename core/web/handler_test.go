@@ -381,3 +381,56 @@ func TestTier2LivePrefsAndBackupAPI(t *testing.T) {
 	}
 }
 
+func TestTier3UIPrefsSyncAPI(t *testing.T) {
+	_, _, _, mux := setupTestServer(t, false)
+	defer SetDefaultUIPrefs("dark", "coral", "tr")
+
+	SetDefaultUIPrefs("light", "forest", "en")
+
+	reqGet := httptest.NewRequest("GET", "/api/ui-prefs", nil)
+	wGet := httptest.NewRecorder()
+	mux.ServeHTTP(wGet, reqGet)
+	if wGet.Code != http.StatusOK {
+		t.Fatalf("GET /api/ui-prefs failed (%d): %s", wGet.Code, wGet.Body.String())
+	}
+	var got struct {
+		Status string  `json:"status"`
+		Prefs  UIPrefs `json:"prefs"`
+	}
+	if err := json.Unmarshal(wGet.Body.Bytes(), &got); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if got.Prefs.Theme != "light" || got.Prefs.Palette != "forest" || got.Prefs.Lang != "en" {
+		t.Fatalf("unexpected ui prefs: %+v", got.Prefs)
+	}
+
+	// PUT sanitizes unknown values safely
+	reqPut := httptest.NewRequest("PUT", "/api/ui-prefs", strings.NewReader(`{"theme":"dark","palette":"violet","lang":"en-US"}`))
+	wPut := httptest.NewRecorder()
+	mux.ServeHTTP(wPut, reqPut)
+	if wPut.Code != http.StatusOK {
+		t.Fatalf("PUT /api/ui-prefs failed (%d): %s", wPut.Code, wPut.Body.String())
+	}
+	if p := GetDefaultUIPrefs(); p.Theme != "dark" || p.Palette != "violet" || p.Lang != "en" {
+		t.Fatalf("unexpected updated prefs: %+v", p)
+	}
+
+	reqBad := httptest.NewRequest("PUT", "/api/ui-prefs", strings.NewReader(`{"theme":"neon","palette":"invalid","lang":"de"}`))
+	wBad := httptest.NewRecorder()
+	mux.ServeHTTP(wBad, reqBad)
+	if wBad.Code != http.StatusOK {
+		t.Fatalf("expected sanitized 200 on unknown values, got %d", wBad.Code)
+	}
+	if p := GetDefaultUIPrefs(); p.Theme != "dark" || p.Palette != "coral" || p.Lang != "tr" {
+		t.Fatalf("expected fallback defaults (dark/coral/tr), got %+v", p)
+	}
+
+	// /api/status also embeds ui_prefs
+	reqSt := httptest.NewRequest("GET", "/api/status", nil)
+	wSt := httptest.NewRecorder()
+	mux.ServeHTTP(wSt, reqSt)
+	if wSt.Code != http.StatusOK || !strings.Contains(wSt.Body.String(), `"ui_prefs"`) {
+		t.Fatalf("expected ui_prefs inside /api/status (%d)", wSt.Code)
+	}
+}
+

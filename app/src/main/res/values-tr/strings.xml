@@ -139,6 +139,15 @@
     <string name="settings_show_password">Parolayı göster</string>
     <string name="settings_hide_password">Parolayı gizle</string>
     <string name="settings_auth_note">HTTP Basic Auth düz HTTP üzerinde şifrelenmez. Yalnızca güvendiğiniz Wi-Fi veya Tailscale ağlarında kullanın. Yeni bilgiler kaydedildiğinde aktif sunucu yeniden başlatılır.</string>
+    <string name="settings_rate_limit_title">Hatalı girişleri sınırla</string>
+    <string name="settings_rate_limit_desc">10 hatalı Basic Auth denemesinden sonra ilgili yerel IP adresini 5 dakika boyunca geçici olarak engeller (HTTP 429).</string>
+    <string name="settings_allowlist_label">Yerel ağ IP izin listesi (isteğe bağlı)</string>
+    <string name="settings_allowlist_placeholder">192.168.1.0/24, 100.64.0.0/10</string>
+    <string name="settings_allowlist_hint">Virgülle ayrılmış IP veya CIDR aralıkları. Tüm LAN istemcilerine izin vermek için boş bırakın. Yerel adres (127.0.0.1 / ::1) her zaman açıktır.</string>
+    <string name="settings_allowlist_invalid">Geçersiz IP veya CIDR kaydı: %1$s</string>
+    <string name="settings_allowlist_saved">IP izin listesi kaydedildi.</string>
+    <string name="action_save_allowlist">Listeyi Kaydet</string>
+    <string name="settings_allowlist_tailscale">Tailscale</string>
     <string name="settings_auth_invalid">Kullanıcı adı 1–64 harf, rakam, ., _, - olmalı. Parola 8–128 karakter olmalıdır.</string>
     <string name="settings_auth_saved">Erişim bilgileri kaydedildi.</string>
     <string name="settings_auth_need_creds">Doğrulamayı açmadan önce geçerli bir kullanıcı adı ve parola kaydedin.</string>
@@ -216,11 +225,27 @@
 
     <!-- Logs -->
     <string name="logs_title">Sunucu Kayıtları</string>
-    <string name="logs_subtitle">Gömülü anthology-dav motorunun canlı çıktısı (son 250 satır).</string>
+    <string name="logs_subtitle">Gömülü anthology-dav motorunun canlı çıktısı (en fazla 2.000 satır).</string>
+    <string name="logs_search_label">Kayıtlarda ara…</string>
+    <string name="logs_clear_search_cd">Aramayı temizle</string>
+    <string name="logs_filter_all">Tümü</string>
+    <string name="logs_filter_errors">Hatalar</string>
+    <string name="logs_filter_live">Canlı / EPG</string>
+    <string name="logs_filter_auth">Güvenlik</string>
+    <string name="logs_filter_sched">Zamanlayıcı</string>
+    <string name="logs_count_shown">%2$d satırdan %1$d tanesi gösteriliyor</string>
+    <string name="logs_no_matches">Geçerli filtreyle eşleşen kayıt satırı yok.</string>
     <string name="logs_autoscroll">Otomatik kaydır</string>
+    <string name="logs_export">.log Dışa Aktar</string>
+    <string name="logs_exported">Kayıtlar başarıyla dışa aktarıldı.</string>
+    <string name="logs_export_failed">Kayıtlar dışa aktarılamadı: %1$s</string>
     <string name="logs_empty">Henüz kayıt yok. Canlı etkinliği görmek için sunucuyu başlatın.</string>
     <string name="logs_copied">Kayıtlar panoya kopyalandı.</string>
     <string name="logs_cleared">Kayıtlar temizlendi.</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_label">Atlas Server</string>
+    <string name="qs_tile_stopped">Durduruldu</string>
 
     <!-- Feedback -->
     <string name="copied_label">Kopyalandı: %1$s</string>

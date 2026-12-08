@@ -164,6 +164,10 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleBackupExport(w, r)
 	case path == "/backup/restore" && r.Method == http.MethodPost:
 		h.handleBackupRestore(w, r)
+	case path == "/ui-prefs" && r.Method == http.MethodGet:
+		h.handleUIPrefsGet(w, r)
+	case path == "/ui-prefs" && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleUIPrefsUpdate(w, r)
 	case path == "/tmdb/home" && r.Method == http.MethodGet:
 		h.handleTMDBHome(w, r)
 	case path == "/tmdb/details" && r.Method == http.MethodGet:
@@ -602,6 +606,7 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"live_playlist_url":   lan.PrimaryURL + "/live.m3u",
 		"lan":                 lan,
 		"multi_user":          h.cfg.MultiUser,
+		"ui_prefs":            GetDefaultUIPrefs(),
 	}
 	if curUser != nil {
 		resp["user"] = map[string]any{
@@ -936,6 +941,28 @@ func (h *Handler) backupDataDir() string {
 		return filepath.Dir(h.cfg.LibraryPath)
 	}
 	return ""
+}
+
+func (h *Handler) handleUIPrefsGet(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"prefs":  GetDefaultUIPrefs(),
+	})
+}
+
+func (h *Handler) handleUIPrefsUpdate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	var body UIPrefs
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid ui prefs json"})
+		return
+	}
+	saved := SetDefaultUIPrefs(body.Theme, body.Palette, body.Lang)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"prefs":  saved,
+	})
 }
 
 func (h *Handler) handleBackupExport(w http.ResponseWriter, r *http.Request) {
@@ -2691,7 +2718,179 @@ const material3HTML = `<!DOCTYPE html>
     .atlas-health-dot.ok { background: var(--atlas-success); box-shadow: 0 0 6px var(--atlas-success); }
     .atlas-health-dot.geo { background: var(--atlas-gold); }
     .atlas-health-dot.dead { background: var(--md-sys-color-error); }
+
+    /* Tier 3: Light theme & accent palette sync with Android Theme.kt */
+    html[data-theme="light"] {
+      --md-sys-color-primary: #B84D32;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #FDE4DC;
+      --md-sys-color-on-primary-container: #5C2012;
+      --md-sys-color-secondary: #1D6B96;
+      --md-sys-color-on-secondary: #FFFFFF;
+      --md-sys-color-secondary-container: #E7EDF5;
+      --md-sys-color-on-secondary-container: #131E2E;
+      --md-sys-color-tertiary: #A15D00;
+      --md-sys-color-on-tertiary: #FFFFFF;
+      --md-sys-color-tertiary-container: #FDEBD2;
+      --md-sys-color-on-tertiary-container: #542F00;
+      --md-sys-color-error: #C22D25;
+      --md-sys-color-on-error: #FFFFFF;
+      --md-sys-color-error-container: #FDE2E1;
+      --md-sys-color-on-error-container: #63110D;
+      --md-sys-color-background: #F3F6FA;
+      --md-sys-color-on-background: #131E2E;
+      --md-sys-color-surface: #F3F6FA;
+      --md-sys-color-on-surface: #131E2E;
+      --md-sys-color-surface-dim: #E7EDF5;
+      --md-sys-color-surface-bright: #FFFFFF;
+      --md-sys-color-surface-container-lowest: #FFFFFF;
+      --md-sys-color-surface-container-low: #F8FAFC;
+      --md-sys-color-surface-container: #FFFFFF;
+      --md-sys-color-surface-container-high: #E7EDF5;
+      --md-sys-color-surface-container-highest: #DCE4EF;
+      --md-sys-color-surface-variant: #E7EDF5;
+      --md-sys-color-on-surface-variant: #526275;
+      --md-sys-color-outline: #98A6B8;
+      --md-sys-color-outline-variant: #CFD8E4;
+      --md-sys-color-inverse-surface: #131E2E;
+      --md-sys-color-inverse-on-surface: #F8FAFC;
+      --md-sys-color-inverse-primary: #F59879;
+      --atlas-success: #147A4B;
+      --atlas-success-soft: #0F5B38;
+      --atlas-gold: #A15D00;
+      --atlas-sky: #1D6B96;
+      --md-sys-elevation-1: 0 1px 3px rgba(19,30,46,0.08), 0 1px 2px rgba(19,30,46,0.05);
+      --md-sys-elevation-2: 0 2px 8px rgba(19,30,46,0.10), 0 1px 2px rgba(19,30,46,0.06);
+      --md-sys-elevation-3: 0 6px 18px rgba(19,30,46,0.12), 0 2px 6px rgba(19,30,46,0.06);
+      --md-sys-elevation-4: 0 10px 24px rgba(19,30,46,0.15), 0 2px 8px rgba(19,30,46,0.08);
+    }
+    html[data-accent="ocean"] {
+      --md-sys-color-primary: #73B7FF;
+      --md-sys-color-on-primary: #071A2F;
+      --md-sys-color-primary-container: #133457;
+      --md-sys-color-on-primary-container: #D3E8FF;
+      --md-sys-color-secondary-container: #172E4A;
+      --md-sys-color-on-secondary-container: #D3E8FF;
+    }
+    html[data-theme="light"][data-accent="ocean"] {
+      --md-sys-color-primary: #1769AA;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #D8ECFF;
+      --md-sys-color-on-primary-container: #0B3559;
+    }
+    html[data-accent="forest"] {
+      --md-sys-color-primary: #72D6A0;
+      --md-sys-color-on-primary: #072215;
+      --md-sys-color-primary-container: #123D28;
+      --md-sys-color-on-primary-container: #D0F6E1;
+      --md-sys-color-secondary-container: #153526;
+      --md-sys-color-on-secondary-container: #D0F6E1;
+    }
+    html[data-theme="light"][data-accent="forest"] {
+      --md-sys-color-primary: #18764A;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #D4F5E4;
+      --md-sys-color-on-primary-container: #0A3E25;
+    }
+    html[data-accent="violet"] {
+      --md-sys-color-primary: #C2A0FF;
+      --md-sys-color-on-primary: #1D0B38;
+      --md-sys-color-primary-container: #35205C;
+      --md-sys-color-on-primary-container: #EDE2FF;
+      --md-sys-color-secondary-container: #2D1E4D;
+      --md-sys-color-on-secondary-container: #EDE2FF;
+    }
+    html[data-theme="light"][data-accent="violet"] {
+      --md-sys-color-primary: #7043B5;
+      --md-sys-color-on-primary: #FFFFFF;
+      --md-sys-color-primary-container: #ECE2FF;
+      --md-sys-color-on-primary-container: #391B66;
+    }
+    .atlas-appearance-wrap { position: relative; }
+    .atlas-appearance-popover {
+      display: none;
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 248px;
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--md-sys-color-surface-container);
+      border: 1px solid var(--md-sys-color-outline-variant);
+      box-shadow: var(--md-sys-elevation-4);
+      z-index: 1200;
+      color: var(--md-sys-color-on-surface);
+    }
+    .atlas-appearance-popover.open { display: block; }
+    .atlas-ap-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--md-sys-color-on-surface-variant);
+      margin: 8px 0 6px;
+    }
+    .atlas-ap-label:first-child { margin-top: 0; }
+    .atlas-ap-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .atlas-ap-chip {
+      flex: 1;
+      border: 1px solid var(--md-sys-color-outline-variant);
+      background: var(--md-sys-color-surface-container-high);
+      color: var(--md-sys-color-on-surface);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .atlas-ap-chip.active {
+      background: var(--md-sys-color-primary);
+      color: var(--md-sys-color-on-primary);
+      border-color: var(--md-sys-color-primary);
+    }
+    .atlas-swatch-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .atlas-swatch-btn.active {
+      border-color: var(--md-sys-color-on-surface);
+      transform: scale(1.1);
+    }
+    .atlas-ap-sync {
+      margin-top: 10px;
+      width: 100%;
+      background: transparent;
+      border: 1px dashed var(--md-sys-color-outline-variant);
+      color: var(--md-sys-color-on-surface-variant);
+      border-radius: 10px;
+      padding: 6px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .atlas-ap-sync:hover {
+      color: var(--md-sys-color-primary);
+      border-color: var(--md-sys-color-primary);
+    }
   </style>
+  <script>
+    (function() {
+      try {
+        var raw = localStorage.getItem('atlas_ui_prefs_v1');
+        if (raw) {
+          var p = JSON.parse(raw);
+          if (p.theme === 'light' || p.theme === 'dark') document.documentElement.setAttribute('data-theme', p.theme);
+          if (p.palette) document.documentElement.setAttribute('data-accent', p.palette);
+          if (p.lang === 'en' || p.lang === 'tr') document.documentElement.lang = p.lang;
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 </head>
 <body>
@@ -2754,6 +2953,32 @@ const material3HTML = `<!DOCTYPE html>
         </div>
 
         <div class="m3-top-actions">
+          <div class="atlas-appearance-wrap" id="atlasAppearanceWrap">
+            <button class="m3-pill-btn m3-ripple-container" id="atlasAppearanceBtn" onclick="toggleAppearanceMenu(event)" title="Tema ve Dil / Theme & Language">
+              <span id="atlasThemeBadgeIcon">🌙</span>
+              <span id="atlasLangBadge">TR</span>
+            </button>
+            <div class="atlas-appearance-popover" id="atlasAppearanceMenu" onclick="event.stopPropagation()">
+              <div class="atlas-ap-label" data-tr="Dil" data-en="Language">Dil</div>
+              <div class="atlas-ap-row">
+                <button class="atlas-ap-chip" id="apLangTr" onclick="setWebUIPref('lang','tr')">Türkçe</button>
+                <button class="atlas-ap-chip" id="apLangEn" onclick="setWebUIPref('lang','en')">English</button>
+              </div>
+              <div class="atlas-ap-label" data-tr="Tema" data-en="Theme">Tema</div>
+              <div class="atlas-ap-row">
+                <button class="atlas-ap-chip" id="apThemeDark" onclick="setWebUIPref('theme','dark')" data-tr="🌙 Koyu" data-en="🌙 Dark">🌙 Koyu</button>
+                <button class="atlas-ap-chip" id="apThemeLight" onclick="setWebUIPref('theme','light')" data-tr="☀️ Açık" data-en="☀️ Light">☀️ Açık</button>
+              </div>
+              <div class="atlas-ap-label" data-tr="Vurgu Rengi" data-en="Accent Color">Vurgu Rengi</div>
+              <div class="atlas-ap-row" style="justify-content:space-between;">
+                <button class="atlas-swatch-btn" id="apAccentCoral" style="background:#F59879;" title="Coral" onclick="setWebUIPref('palette','coral')"></button>
+                <button class="atlas-swatch-btn" id="apAccentOcean" style="background:#73B7FF;" title="Ocean" onclick="setWebUIPref('palette','ocean')"></button>
+                <button class="atlas-swatch-btn" id="apAccentForest" style="background:#72D6A0;" title="Forest" onclick="setWebUIPref('palette','forest')"></button>
+                <button class="atlas-swatch-btn" id="apAccentViolet" style="background:#C2A0FF;" title="Violet" onclick="setWebUIPref('palette','violet')"></button>
+              </div>
+              <button class="atlas-ap-sync" onclick="syncWebUIPrefsFromServer()" data-tr="↻ Uygulama temasıyla eşitle" data-en="↻ Sync with Android app">↻ Uygulama temasıyla eşitle</button>
+            </div>
+          </div>
           <button class="m3-pill-btn m3-ripple-container" onclick="openConnectModal()" title="VLC, TV ve Ağ Bağlantısı">
             <svg class="m3-icon" style="width:18px;height:18px;" viewBox="0 0 24 24"><path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z"/></svg>
             <span id="headerLanBadge">VLC & Cihazlar</span>
@@ -3346,6 +3571,9 @@ const material3HTML = `<!DOCTYPE html>
         }
         if (data && data.multi_user !== undefined) {
           isMultiUser = !!data.multi_user;
+        }
+        if (data && data.ui_prefs) {
+          initWebUIPrefs(data.ui_prefs);
         }
       } catch (e) {}
     }
@@ -5084,6 +5312,188 @@ const material3HTML = `<!DOCTYPE html>
           '</div>' +
         '</div>';
       }).join('');
+    }
+
+    // Tier 3: Web UI theme sync (Dark/Light + 4 accents) & EN/TR language toggle
+    var ATLAS_UI_STORAGE_KEY = 'atlas_ui_prefs_v1';
+    var atlasServerUIPrefs = { theme: 'dark', palette: 'coral', lang: 'tr' };
+    var atlasActiveUIPrefs = { theme: 'dark', palette: 'coral', lang: 'tr' };
+    var ATLAS_TR_TO_EN = {
+      'WebDAV Çevrimiçi': 'WebDAV Online',
+      'VLC & Cihazlar': 'VLC & Devices',
+      'Keşfet': 'Discover',
+      'Kütüphane': 'Library',
+      'Kütüphanem': 'My Library',
+      'Canlı TV': 'Live TV',
+      'Sağlayıcılar': 'Providers',
+      'Tümü': 'All',
+      '🎬 Filmler': '🎬 Movies',
+      '📺 Diziler': '📺 Series',
+      '⛩️ Animeler': '⛩️ Anime',
+      'Arama Sonuçları': 'Search Results',
+      'Kütüphanemdeki İçerikler': 'My Library Items',
+      'Tümünü VLC\'de Aç': 'Open All in VLC',
+      'M3U Kopyala': 'Copy M3U',
+      'Rehber': 'Guide',
+      'VLC\'de Aç': 'Open in VLC',
+      '/live.m3u Kopyala': 'Copy /live.m3u',
+      '⬇ M3U İndir': '⬇ Download M3U',
+      '⚙ Akış Listeleri': '⚙ Playlists & EPG',
+      '🩺 Sağlık Kontrolü': '🩺 Health Check',
+      'Canlı TV Kanalları': 'Live TV Channels',
+      'Yükleniyor...': 'Loading...',
+      'Kayıtlı 34 Sağlayıcı Motoru': 'Registered Provider Engines',
+      'Atlas Akıllı Çözücü Aktif': 'Atlas Smart Resolver Active',
+      'Atlas Hesabı': 'Atlas Account',
+      'Akış Listeleri ve EPG': 'Playlists & EPG',
+      'Kanal Düzenle': 'Edit Channel',
+      'Kaydet': 'Save',
+      'Kapat': 'Close',
+      'İptal': 'Cancel',
+      'Sıfırla': 'Reset',
+      'Gizle': 'Hide',
+      'Göster': 'Show',
+      '▶ İzle': '▶ Watch',
+      '⚡ Kaynaklar': '⚡ Sources',
+      'Yedekle & Geri Yükle': 'Backup & Restore',
+      'Yedeği İndir': 'Download Backup',
+      'Yedekten Geri Yükle': 'Restore Backup'
+    };
+    var ATLAS_PLACEHOLDER_EN = {
+      'searchInput': 'Search movies, series, or anime (e.g. Solo Leveling, Inception, Breaking Bad)...',
+      'liveSearchInput': 'Search channels (e.g. TRT 1, BNT 1, NTV, Sports)...'
+    };
+
+    function applyWebUIPrefs(prefs) {
+      var theme = (prefs && prefs.theme === 'light') ? 'light' : 'dark';
+      var palette = (prefs && ['coral','ocean','forest','violet'].indexOf(prefs.palette) >= 0) ? prefs.palette : 'coral';
+      var lang = (prefs && prefs.lang === 'en') ? 'en' : 'tr';
+      atlasActiveUIPrefs = { theme: theme, palette: palette, lang: lang };
+
+      document.documentElement.setAttribute('data-theme', theme);
+      document.documentElement.setAttribute('data-accent', palette);
+      document.documentElement.lang = lang;
+      var metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#F3F6FA' : '#0A101D');
+
+      var iconEl = document.getElementById('atlasThemeBadgeIcon');
+      if (iconEl) iconEl.textContent = theme === 'light' ? '☀️' : '🌙';
+      var langEl = document.getElementById('atlasLangBadge');
+      if (langEl) langEl.textContent = lang.toUpperCase();
+
+      var ids = [
+        ['apLangTr', lang === 'tr'],
+        ['apLangEn', lang === 'en'],
+        ['apThemeDark', theme === 'dark'],
+        ['apThemeLight', theme === 'light'],
+        ['apAccentCoral', palette === 'coral'],
+        ['apAccentOcean', palette === 'ocean'],
+        ['apAccentForest', palette === 'forest'],
+        ['apAccentViolet', palette === 'violet']
+      ];
+      for (var i = 0; i < ids.length; i++) {
+        var el = document.getElementById(ids[i][0]);
+        if (el) el.classList.toggle('active', ids[i][1]);
+      }
+      applyWebLanguage(lang);
+    }
+
+    function applyWebLanguage(lang) {
+      var nodes = document.querySelectorAll('[data-tr][data-en]');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].textContent = lang === 'en' ? nodes[i].getAttribute('data-en') : nodes[i].getAttribute('data-tr');
+      }
+      var targets = document.querySelectorAll('.m3-rail-label, .m3-bottom-label, .m3-status-chip span, .m3-top-actions span, .m3-filter-chip span, .m3-section-title, .m3-section-subtitle, .m3-banner-actions span, .m3-dialog-title, .m3-live-actions button');
+      for (var j = 0; j < targets.length; j++) {
+        var el = targets[j];
+        if (el.children && el.children.length > 0) continue;
+        var orig = el.getAttribute('data-atlas-orig');
+        if (!orig) {
+          var cur = (el.textContent || '').trim();
+          if (ATLAS_TR_TO_EN[cur]) {
+            el.setAttribute('data-atlas-orig', cur);
+            orig = cur;
+          }
+        }
+        if (orig && ATLAS_TR_TO_EN[orig]) {
+          el.textContent = lang === 'en' ? ATLAS_TR_TO_EN[orig] : orig;
+        }
+      }
+      for (var id in ATLAS_PLACEHOLDER_EN) {
+        var inp = document.getElementById(id);
+        if (!inp) continue;
+        if (!inp.getAttribute('data-atlas-ph')) {
+          inp.setAttribute('data-atlas-ph', inp.getAttribute('placeholder') || '');
+        }
+        inp.setAttribute('placeholder', lang === 'en' ? ATLAS_PLACEHOLDER_EN[id] : inp.getAttribute('data-atlas-ph'));
+      }
+    }
+
+    function initWebUIPrefs(serverPrefs) {
+      if (serverPrefs) {
+        atlasServerUIPrefs = {
+          theme: serverPrefs.theme || 'dark',
+          palette: serverPrefs.palette || 'coral',
+          lang: serverPrefs.lang || 'tr'
+        };
+      }
+      var saved = null;
+      try {
+        var raw = localStorage.getItem(ATLAS_UI_STORAGE_KEY);
+        if (raw) saved = JSON.parse(raw);
+      } catch (e) {}
+      if (saved && saved.manual) {
+        applyWebUIPrefs(saved);
+      } else {
+        applyWebUIPrefs(atlasServerUIPrefs);
+      }
+    }
+
+    function toggleAppearanceMenu(ev) {
+      if (ev) ev.stopPropagation();
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.toggle('open');
+    }
+
+    document.addEventListener('click', function() {
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.remove('open');
+    });
+
+    function setWebUIPref(key, value) {
+      var next = {
+        theme: atlasActiveUIPrefs.theme,
+        palette: atlasActiveUIPrefs.palette,
+        lang: atlasActiveUIPrefs.lang,
+        manual: true
+      };
+      next[key] = value;
+      applyWebUIPrefs(next);
+      try { localStorage.setItem(ATLAS_UI_STORAGE_KEY, JSON.stringify(next)); } catch (e) {}
+    }
+
+    async function syncWebUIPrefsFromServer() {
+      try { localStorage.removeItem(ATLAS_UI_STORAGE_KEY); } catch (e) {}
+      try {
+        var res = await fetch('/api/ui-prefs', { headers: authHeaders() });
+        var data = await res.json();
+        if (data && data.prefs) {
+          atlasServerUIPrefs = data.prefs;
+        }
+      } catch (e) {}
+      applyWebUIPrefs(atlasServerUIPrefs);
+      var menu = document.getElementById('atlasAppearanceMenu');
+      if (menu) menu.classList.remove('open');
+    }
+
+    // Re-apply active language after dynamic channel cards render
+    var _origRenderLiveChannels = typeof renderLiveChannels === 'function' ? renderLiveChannels : null;
+    if (_origRenderLiveChannels) {
+      renderLiveChannels = function() {
+        var out = _origRenderLiveChannels.apply(this, arguments);
+        if (atlasActiveUIPrefs.lang === 'en') applyWebLanguage('en');
+        return out;
+      };
     }
 
     // Initial load sequence

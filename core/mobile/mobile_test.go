@@ -64,3 +64,18 @@ func TestStoppedStateDefaults(t *testing.T) {
 		t.Fatalf("expected empty LAN URL when stopped, got %q", got)
 	}
 }
+
+func TestTier3LogCapacitySecurityConfigAndUIPrefs(t *testing.T) {
+	if maxLogLines < 2000 {
+		t.Fatalf("expected maxLogLines >= 2000, got %d", maxLogLines)
+	}
+	if err := SetLANSecurityConfig("192.168.1.0/24, 100.64.0.0/10", true); err != nil {
+		t.Fatalf("expected valid allowlist to succeed: %v", err)
+	}
+	if err := SetLANSecurityConfig("not-a-valid-ip", true); err == nil {
+		t.Fatalf("expected invalid allowlist to return error")
+	}
+	_ = SetLANSecurityConfig("", true)
+	SetUIPrefs("light", "ocean", "en")
+	SetUIPrefs("dark", "coral", "tr")
+}

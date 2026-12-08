@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +47,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
@@ -63,6 +67,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
@@ -125,6 +130,7 @@ import app.atlas.server.R
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.EPGStatus
+import app.atlas.server.data.LogFilterCategory
 import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
@@ -136,10 +142,13 @@ import app.atlas.server.data.ServerStatus
 import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.attachAndroidSettingsToBackup
 import app.atlas.server.data.extractAndroidSettingsFromBackup
+import app.atlas.server.data.filterServerLogLines
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
 import app.atlas.server.data.isValidLanCredentials
 import app.atlas.server.data.parsePort
+import app.atlas.server.data.toggleAllowlistPreset
+import app.atlas.server.data.validateIpAllowlist
 import app.atlas.server.service.AtlasServerService
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
@@ -219,11 +228,39 @@ fun AtlasServerScreen() {
     var qrTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var backupBusy by remember { mutableStateOf(false) }
     var includeCredsInBackup by remember { mutableStateOf(false) }
+    var pendingExportLogs by remember { mutableStateOf("") }
+
+    LaunchedEffect(settings.themeMode, settings.colorPalette) {
+        AtlasServerService.syncUiPrefs(
+            themeMode = settings.themeMode,
+            colorPalette = settings.colorPalette,
+            language = Locale.getDefault().language
+        )
+    }
 
     fun showMessage(message: String) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val exportLogsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val payload = pendingExportLogs
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                showMessage(context.getString(R.string.logs_exported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.logs_export_failed, e.message ?: "error"))
+            }
         }
     }
 
@@ -781,6 +818,23 @@ fun AtlasServerScreen() {
                                 showMessage(context.getString(R.string.settings_auth_saved))
                             }
                         },
+                        onToggleAuthRateLimit = { enabled ->
+                            scope.launch {
+                                app.settings.updateAuthRateLimit(enabled)
+                                if (status.isRunning && settings.bindLan && settings.effectiveAuthActive) {
+                                    AtlasServerService.restart(context)
+                                }
+                            }
+                        },
+                        onSaveAllowlist = { allowlist ->
+                            scope.launch {
+                                app.settings.updateLanIpAllowlist(allowlist)
+                                if (status.isRunning && settings.bindLan) {
+                                    AtlasServerService.restart(context)
+                                }
+                                showMessage(context.getString(R.string.settings_allowlist_saved))
+                            }
+                        },
                         onToggleAutoStart = { enabled ->
                             scope.launch { app.settings.updateAutoStartOnLaunch(enabled) }
                         },
@@ -813,13 +867,20 @@ fun AtlasServerScreen() {
 
                     ServerTab.LOGS -> LogsTabContent(
                         logsText = logsText,
-                        onCopyLogs = {
-                            if (logsText.isNotBlank()) {
+                        onCopyLogs = { textToCopy ->
+                            if (textToCopy.isNotBlank()) {
                                 copyToClipboard(
                                     label = "Atlas Server Logs",
-                                    text = logsText,
+                                    text = textToCopy,
                                     feedback = context.getString(R.string.logs_copied)
                                 )
+                            }
+                        },
+                        onExportLogs = { textToExport ->
+                            if (textToExport.isNotBlank()) {
+                                pendingExportLogs = textToExport
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                exportLogsLauncher.launch("atlas-server-logs-$stamp.log")
                             }
                         },
                         onClearLogs = {
@@ -1515,6 +1576,8 @@ private fun SettingsTabContent(
     onSaveNetwork: (Boolean, Int) -> Unit,
     onToggleAuth: (Boolean) -> Unit,
     onSaveCredentials: (String, String, Boolean) -> Unit,
+    onToggleAuthRateLimit: (Boolean) -> Unit,
+    onSaveAllowlist: (String) -> Unit,
     onToggleAutoStart: (Boolean) -> Unit,
     onToggleBoot: (Boolean) -> Unit,
     onToggleKeepAwake: (Boolean) -> Unit,
@@ -1532,6 +1595,10 @@ private fun SettingsTabContent(
     var usernameInput by remember(settings.lanUsername) { mutableStateOf(settings.lanUsername) }
     var passwordInput by remember(settings.lanPassword) { mutableStateOf(settings.lanPassword) }
     var showPassword by remember { mutableStateOf(false) }
+    var allowlistInput by remember(settings.lanIpAllowlist) { mutableStateOf(settings.lanIpAllowlist) }
+
+    val badAllowlistToken = remember(allowlistInput) { validateIpAllowlist(allowlistInput) }
+    val allowlistDirty = allowlistInput.trim() != settings.lanIpAllowlist.trim()
 
     val parsedPort = parsePort(portInput)
     val portError = portInput.isNotBlank() && parsedPort == null
@@ -1704,6 +1771,85 @@ private fun SettingsTabContent(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = stringResource(R.string.settings_auth_note),
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.6f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingToggleRow(
+                title = stringResource(R.string.settings_rate_limit_title),
+                description = stringResource(R.string.settings_rate_limit_desc),
+                checked = settings.authRateLimitEnabled,
+                onCheckedChange = onToggleAuthRateLimit
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = allowlistInput,
+                onValueChange = { allowlistInput = it.take(512) },
+                label = { Text(stringResource(R.string.settings_allowlist_label)) },
+                placeholder = { Text(stringResource(R.string.settings_allowlist_placeholder)) },
+                isError = badAllowlistToken != null,
+                supportingText = if (badAllowlistToken != null) {
+                    {
+                        Text(
+                            text = stringResource(R.string.settings_allowlist_invalid, badAllowlistToken),
+                            color = colors.error
+                        )
+                    }
+                } else null,
+                maxLines = 3,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Ascii,
+                    imeAction = ImeAction.Done
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val activeAllowTokens = remember(allowlistInput) {
+                allowlistInput.split(',', ';', '\n', '\r', '\t', ' ')
+                    .map { it.trim().lowercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "192.168.0.0/16" to "192.168.0.0/16",
+                    "10.0.0.0/8" to "10.0.0.0/8",
+                    "100.64.0.0/10" to "${stringResource(R.string.settings_allowlist_tailscale)} (100.64/10)"
+                ).forEach { (cidr, label) ->
+                    SelectableChip(
+                        label = label,
+                        selected = cidr in activeAllowTokens,
+                        onClick = { allowlistInput = toggleAllowlistPreset(allowlistInput, cidr) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            ActionPillButton(
+                text = stringResource(R.string.action_save_allowlist),
+                icon = Icons.Rounded.Save,
+                variant = if (allowlistDirty && badAllowlistToken == null) ButtonVariant.PRIMARY else ButtonVariant.SECONDARY,
+                enabled = allowlistDirty && badAllowlistToken == null && !status.isBusy,
+                onClick = { onSaveAllowlist(allowlistInput.trim()) }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.settings_allowlist_hint),
                 color = colors.textSecondary,
                 fontSize = 11.sp,
                 lineHeight = 16.sp
@@ -1984,21 +2130,38 @@ private fun InfoRow(label: String, value: String) {
 @Composable
 private fun LogsTabContent(
     logsText: String,
-    onCopyLogs: () -> Unit,
+    onCopyLogs: (String) -> Unit,
+    onExportLogs: (String) -> Unit,
     onClearLogs: () -> Unit
 ) {
     val colors = AtlasThemeTokens.colors
     var autoScroll by remember { mutableStateOf(true) }
-    val verticalScroll = rememberScrollState()
+    var searchQuery by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(LogFilterCategory.ALL) }
+    val listState = rememberLazyListState()
     val horizontalScroll = rememberScrollState()
 
-    val lines = remember(logsText) {
-        if (logsText.isBlank()) emptyList() else logsText.split('\n')
+    val totalCount = remember(logsText) {
+        if (logsText.isBlank()) 0 else logsText.split('\n').count { it.isNotEmpty() }
     }
+    val filteredLines = remember(logsText, searchQuery, category) {
+        filterServerLogLines(logsText, searchQuery, category)
+    }
+    val visibleText = remember(filteredLines) { filteredLines.joinToString("\n") }
 
-    LaunchedEffect(logsText, autoScroll) {
-        if (autoScroll && verticalScroll.maxValue > 0) {
-            verticalScroll.animateScrollTo(verticalScroll.maxValue)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.cardBorder,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.textSecondary,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        cursorColor = colors.accent
+    )
+
+    LaunchedEffect(filteredLines.size, autoScroll) {
+        if (autoScroll && filteredLines.isNotEmpty()) {
+            listState.scrollToItem(filteredLines.lastIndex)
         }
     }
 
@@ -2008,20 +2171,85 @@ private fun LogsTabContent(
             .padding(bottom = 12.dp),
         contentPadding = PaddingValues(16.dp)
     ) {
-        Text(
-            text = stringResource(R.string.logs_title),
-            color = colors.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = stringResource(R.string.logs_subtitle),
-            color = colors.textSecondary,
-            fontSize = 12.sp
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.logs_title),
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.logs_subtitle),
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+            if (totalCount > 0) {
+                StatusBadge(
+                    label = stringResource(R.string.logs_count_shown, filteredLines.size, totalCount),
+                    tint = if (filteredLines.size < totalCount) colors.accent else colors.textSecondary
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it.take(120) },
+            label = { Text(stringResource(R.string.logs_search_label)) },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.logs_clear_search_cd),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else null,
+            singleLine = true,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                LogFilterCategory.ALL to R.string.logs_filter_all,
+                LogFilterCategory.ERROR to R.string.logs_filter_errors,
+                LogFilterCategory.LIVE to R.string.logs_filter_live,
+                LogFilterCategory.AUTH to R.string.logs_filter_auth,
+                LogFilterCategory.SCHED to R.string.logs_filter_sched
+            ).forEach { (cat, labelRes) ->
+                SelectableChip(
+                    label = stringResource(labelRes),
+                    selected = category == cat,
+                    onClick = { category = cat }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2037,7 +2265,13 @@ private fun LogsTabContent(
                 label = stringResource(R.string.action_copy_logs),
                 icon = Icons.Rounded.ContentCopy,
                 selected = false,
-                onClick = onCopyLogs
+                onClick = { onCopyLogs(visibleText) }
+            )
+            SelectableChip(
+                label = stringResource(R.string.logs_export),
+                icon = Icons.Rounded.Download,
+                selected = false,
+                onClick = { onExportLogs(visibleText) }
             )
             SelectableChip(
                 label = stringResource(R.string.action_clear),
@@ -2047,7 +2281,7 @@ private fun LogsTabContent(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Surface(
             shape = AtlasShapes.Control,
@@ -2058,7 +2292,7 @@ private fun LogsTabContent(
                 .weight(1f)
                 .heightIn(min = 200.dp)
         ) {
-            if (lines.isEmpty()) {
+            if (totalCount == 0) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -2071,17 +2305,30 @@ private fun LogsTabContent(
                         fontSize = 13.sp
                     )
                 }
+            } else if (filteredLines.isEmpty()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.logs_no_matches),
+                        color = Color(0xFF8396AE),
+                        fontSize = 13.sp
+                    )
+                }
             } else {
                 SelectionContainer {
-                    Column(
+                    LazyColumn(
+                        state = listState,
                         verticalArrangement = Arrangement.spacedBy(3.dp),
+                        contentPadding = PaddingValues(12.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(verticalScroll)
                             .horizontalScroll(horizontalScroll)
-                            .padding(12.dp)
                     ) {
-                        lines.forEach { line ->
+                        items(filteredLines) { line ->
                             Text(
                                 text = line,
                                 color = logLineColor(line),
@@ -2101,7 +2348,8 @@ private fun LogsTabContent(
 private fun logLineColor(line: String): Color = when {
     line.contains("[ERR]") || line.contains("[FATAL]") -> Color(0xFFF87171)
     line.contains("[WARN]") -> Color(0xFFFBBF24)
-    line.contains("[SERVICE]") -> Color(0xFFF59879)
+    line.contains("[SERVICE]") || line.contains("[SCHED]") -> Color(0xFFF59879)
+    line.contains("[LIVE]") || line.contains("[EPG]") || line.contains("[HEALTH]") -> Color(0xFFF8B477)
     line.contains("[REQ]") -> Color(0xFF7DD3FC)
     line.contains("[WEBDAV]") -> Color(0xFFC4B5FD)
     line.contains("[AUTH]") -> Color(0xFF34D399)

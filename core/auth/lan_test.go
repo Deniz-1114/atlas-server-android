@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestLANBasicAuthMiddleware(t *testing.T) {
@@ -42,5 +43,119 @@ func TestLANBasicAuthMiddleware(t *testing.T) {
 				t.Fatalf("status = %d, want %d", w.Code, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseIPAllowlistAndMiddleware(t *testing.T) {
+	if nets, err := ParseIPAllowlist("  , \n "); err != nil || len(nets) != 0 {
+		t.Fatalf("expected empty allowlist, got %v (err=%v)", nets, err)
+	}
+	if _, err := ParseIPAllowlist("192.168.1.0/24, not-an-ip"); err == nil {
+		t.Fatalf("expected error for invalid IP entry")
+	}
+	if _, err := ParseIPAllowlist("192.168.1.0/99"); err == nil {
+		t.Fatalf("expected error for invalid CIDR prefix")
+	}
+
+	nets, err := ParseIPAllowlist("192.168.1.0/24, 100.64.0.5\nfd00::/8")
+	if err != nil || len(nets) != 3 {
+		t.Fatalf("expected 3 parsed entries, got %d (err=%v)", len(nets), err)
+	}
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h := IPAllowlistMiddleware(nets, next)
+
+	cases := []struct {
+		remote string
+		want   int
+	}{
+		{"127.0.0.1:1234", http.StatusOK},
+		{"[::1]:1234", http.StatusOK},
+		{"[::ffff:127.0.0.1]:1234", http.StatusOK},
+		{"192.168.1.42:5555", http.StatusOK},
+		{"100.64.0.5:8080", http.StatusOK},
+		{"[fd12::1]:9000", http.StatusOK},
+		{"192.168.2.10:5555", http.StatusForbidden},
+		{"100.64.0.6:8080", http.StatusForbidden},
+		{"10.0.0.5:8080", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+		req.RemoteAddr = tc.remote
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Fatalf("remote %s: got %d, want %d", tc.remote, w.Code, tc.want)
+		}
+	}
+}
+
+func TestLANBasicAuthRateLimiting(t *testing.T) {
+	now := time.Unix(1765000000, 0)
+	limiter := NewAuthRateLimiter(3, 5*time.Minute, 2*time.Minute)
+	limiter.nowFn = func() time.Time { return now }
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	h := LANBasicAuthMiddlewareWithLimiter("atlas", "secret", limiter, next)
+
+	// Unauthenticated 401 probes must NOT consume failure quota
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+		req.RemoteAddr = "192.168.1.50:1000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("probe %d: expected 401, got %d", i, w.Code)
+		}
+	}
+
+	// 2 bad password attempts -> 401; 3rd -> 429 Too Many Requests with Retry-After
+	for i := 1; i <= 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+		req.RemoteAddr = "192.168.1.50:1001"
+		req.SetBasicAuth("atlas", "badpass")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		want := http.StatusUnauthorized
+		if i == 3 {
+			want = http.StatusTooManyRequests
+		}
+		if w.Code != want {
+			t.Fatalf("bad attempt %d: expected %d, got %d", i, want, w.Code)
+		}
+		if i == 3 && w.Header().Get("Retry-After") == "" {
+			t.Fatalf("expected Retry-After header on 429 response")
+		}
+	}
+
+	// While locked out, even correct credentials from the same IP get 429
+	reqLocked := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+	reqLocked.RemoteAddr = "192.168.1.50:1002"
+	reqLocked.SetBasicAuth("atlas", "secret")
+	wLocked := httptest.NewRecorder()
+	h.ServeHTTP(wLocked, reqLocked)
+	if wLocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected locked IP to stay 429, got %d", wLocked.Code)
+	}
+
+	// A different LAN IP is unaffected
+	reqOther := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+	reqOther.RemoteAddr = "192.168.1.99:2000"
+	reqOther.SetBasicAuth("atlas", "secret")
+	wOther := httptest.NewRecorder()
+	h.ServeHTTP(wOther, reqOther)
+	if wOther.Code != http.StatusNoContent {
+		t.Fatalf("expected other IP 204, got %d", wOther.Code)
+	}
+
+	// After lockout expires, valid credentials succeed and reset state
+	now = now.Add(3 * time.Minute)
+	reqAfter := httptest.NewRequest(http.MethodGet, "/live.m3u", nil)
+	reqAfter.RemoteAddr = "192.168.1.50:1003"
+	reqAfter.SetBasicAuth("atlas", "secret")
+	wAfter := httptest.NewRecorder()
+	h.ServeHTTP(wAfter, reqAfter)
+	if wAfter.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 after lockout expiry, got %d", wAfter.Code)
 	}
 }
