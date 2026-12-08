@@ -10,10 +10,10 @@ It runs only the embedded Go media engine (`anthology-dav`) inside an Android Fo
 
 - **Simple 4-tab UI** (Soft Sunrise & Midnight Navy theme with Dark/Light modes, 4 accent palettes, English & Turkish strings, and D-pad focus support for Android TV boxes):
   - **Status**: One-tap **Start / Stop / Restart**, live uptime counter, engine health counts (**Providers**, **Live Channels**, **Library**, plus an inline summary pill linking to extra backup mirrors/channels), network interface switcher (**Wi-Fi / LAN**, **Ethernet**, **Tailscale**, **VPN**, **Localhost**), and one-tap **Copy / Share / Open** actions for every endpoint.
-  - **Streams**: Live channel backup & playlist manager — toggle curated public free-to-air (FTA) playlists (`iptv-org` Turkey/Azerbaijan/Cyprus and `Free-TV/IPTV` Turkey/Azerbaijan/Bulgaria), add custom remote M3U/M3U8 URLs, or import local `.m3u`/`.m3u8` files (up to 6 MB), choose whether unmatched channels are appended or merged as backups only, and hot-reload the live catalog without restarting the server. Also includes expanded built-in official broadcaster CDN backup mirrors (`verifiedLiveBackups`).
+  - **Streams**: Live channel backup & playlist manager (also manageable remotely from the **Web UI → Live TV → Akış Listeleri** modal) — toggle curated public free-to-air (FTA) playlists (`iptv-org` Turkey/Azerbaijan/Cyprus and `Free-TV/IPTV` Turkey/Azerbaijan/Bulgaria), add custom remote M3U/M3U8 URLs, or import/upload local `.m3u`/`.m3u8` files (up to 6 MB), run background **Stream Health Checks** that prioritize working HTTPS mirrors ahead of geo-blocked/offline URLs, choose whether unmatched channels are appended or merged as backups only, and hot-reload without restarting. Also includes expanded built-in official broadcaster CDN backup mirrors (`verifiedLiveBackups`).
   - **Settings**: Bind address toggle (`0.0.0.0` LAN vs `127.0.0.1` localhost), configurable port (`1024–65535`, default `8085`), optional **HTTP Basic Auth** for non-loopback clients (with password visibility toggle and random password generator), auto-start on app launch, opt-in start on device boot, CPU & Wi-Fi wake locks, and a quick link to Android battery optimization settings.
   - **Logs**: Live monospace tail of the last 250 lines emitted by the embedded `anthology-dav` engine with auto-scroll, copy, and clear.
-- **Persistent Foreground Service**: Keeps running in the background with **Restart** and **Stop** actions right in the notification, handles `START_STICKY` restarts using saved DataStore settings, and handles Android 15 `dataSync` timeout callbacks cleanly.
+- **Always-On Foreground Service**: Uses Android 14+/15+ `specialUse` foreground service type (avoiding Android 15's 6-hour `dataSync` cap), listens to `ConnectivityManager.NetworkCallback` to refresh LAN/Tailscale URLs and notification text automatically on network changes, provides **Restart** and **Stop** actions in the notification, and handles `START_STICKY` restarts using saved settings.
 
 ---
 
@@ -29,8 +29,11 @@ When bound to `http://<device-ip>:8085`:
 | `http://<ip>:8085/playlist.m3u` | VOD M3U playlist (VLC & M3U players) |
 | `http://<ip>:8085/live.m3u` | Live TV M3U playlist |
 | `http://<ip>:8085/guide.xml.gz` | XMLTV EPG guide |
-| `http://<ip>:8085/api/live/extra-sources` | JSON extra playlist merge status & mirror counts |
+| `http://<ip>:8085/api/live/extra-sources` | `GET` status / `PUT` update extra M3U playlists config |
+| `POST http://<ip>:8085/api/live/extra-sources/upload` | Upload local `.m3u` playlist (JSON `{name, content}`, up to 6 MB) |
+| `DELETE http://<ip>:8085/api/live/extra-sources/{id}` | Remove a custom extra M3U playlist & local file |
 | `POST http://<ip>:8085/api/live/reload` | Force-refresh extra M3U playlists and invalidate live resolver cache |
+| `http://<ip>:8085/api/live/health` | `GET` cached stream health summary & per-channel badges (`POST .../check` to scan) |
 | `http://<ip>:8085/health` | JSON health, provider & extra-stream counts |
 
 > **Security note:** HTTP Basic Auth does not encrypt traffic over plain HTTP. Enable credentials in **Settings -> LAN Authentication** when sharing on a Wi-Fi network, and only expose the server on trusted LAN or Tailscale networks. Loopback (`127.0.0.1`) access stays open locally without credentials.
@@ -50,9 +53,10 @@ For 24/7 operation on a dedicated device, open **Settings -> Battery Optimizatio
 ## Building from Source
 
 ### GitHub Actions (Automatic)
-The workflow in `.github/workflows/build-apk.yml` runs Go & Android unit tests, compiles `anthologycore.aar` with `gomobile`, and builds universal (`arm64-v8a` + `armeabi-v7a`) Debug & Release APKs:
+The workflow in `.github/workflows/build-apk.yml` runs Go & Android unit tests, compiles `anthologycore.aar` with `gomobile`, computes monotonic `versionCode` / `versionName` values (`v1.2.3` → `10203`; branch builds → `1.1.0-ci.<run>`), and builds universal (`arm64-v8a` + `armeabi-v7a`) Debug & Release APKs:
 - **Push to `main` / Pull Requests / Manual trigger**: Uploads `atlas-server-android-apks` as a workflow artifact.
-- **Push a version tag** (e.g. `git tag v1.0.0 && git push origin v1.0.0`): Publishes the APKs to **GitHub Releases**.
+- **Push a version tag** (e.g. `git tag v1.1.0 && git push origin v1.1.0`): Publishes the APKs to **GitHub Releases**.
+- **Optional persistent release signing**: Add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` so release APKs are signed with your own keystore for seamless in-place upgrades. Without those secrets, CI falls back to debug signing automatically.
 
 ### Local Build Requirements
 - JDK 17

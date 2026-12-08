@@ -5,6 +5,39 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val atlasVersionCode: Int = (
+    (project.findProperty("ATLAS_VERSION_CODE") as String?)
+        ?: System.getenv("ATLAS_VERSION_CODE")
+    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 2
+
+val atlasVersionName: String = (
+    (project.findProperty("ATLAS_VERSION_NAME") as String?)
+        ?: System.getenv("ATLAS_VERSION_NAME")
+    )?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: "1.1.0"
+
+val releaseKeystorePath: String? = (
+    (project.findProperty("ATLAS_KEYSTORE_PATH") as String?)
+        ?: System.getenv("ATLAS_KEYSTORE_PATH")
+    )?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeystorePassword: String? = (
+    (project.findProperty("ATLAS_KEYSTORE_PASSWORD") as String?)
+        ?: System.getenv("ATLAS_KEYSTORE_PASSWORD")
+    )?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias: String? = (
+    (project.findProperty("ATLAS_KEY_ALIAS") as String?)
+        ?: System.getenv("ATLAS_KEY_ALIAS")
+    )?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyPassword: String? = (
+    (project.findProperty("ATLAS_KEY_PASSWORD") as String?)
+        ?: System.getenv("ATLAS_KEY_PASSWORD")
+    )?.takeIf { it.isNotEmpty() }
+
+val hasReleaseSigning: Boolean = releaseKeystorePath != null &&
+    file(releaseKeystorePath).isFile &&
+    releaseKeystorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+
 android {
     namespace = "app.atlas.server"
     compileSdk = 35
@@ -13,11 +46,22 @@ android {
         applicationId = "app.atlas.server"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = atlasVersionCode
+        versionName = atlasVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -29,8 +73,13 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            // Sign with debug key by default so CI APKs install immediately on Phone & Android TV
-            signingConfig = signingConfigs.getByName("debug")
+            // Use real release keystore when provided via Gradle properties or CI secrets;
+            // otherwise fall back to debug key so sideloaded CI APKs remain directly installable.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

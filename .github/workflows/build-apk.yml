@@ -62,18 +62,61 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Compute version & configure optional release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/v}"
+            VERSION_NAME="${RAW_TAG}"
+            if [[ "${RAW_TAG}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+              MAJOR=$((10#${BASH_REMATCH[1]}))
+              MINOR=$((10#${BASH_REMATCH[2]}))
+              PATCH=$((10#${BASH_REMATCH[3]}))
+              VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+            else
+              VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+            fi
+          else
+            BASE_VER=$(grep -oE '\?:\s*"[0-9]+\.[0-9]+\.[0-9]+"' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "1.1.0")
+            VERSION_NAME="${BASE_VER}-ci.${GITHUB_RUN_NUMBER}"
+            VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
+          fi
+          echo "ATLAS_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "ATLAS_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "Computed version: ${VERSION_NAME} (versionCode=${VERSION_CODE})"
+
+          if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" && -n "${KEY_ALIAS}" && -n "${KEY_PASS}" ]]; then
+            KS_FILE="${RUNNER_TEMP}/atlas-release.jks"
+            printf '%s' "${KEYSTORE_B64}" | base64 --decode > "${KS_FILE}"
+            echo "ATLAS_KEYSTORE_PATH=${KS_FILE}" >> "$GITHUB_ENV"
+            echo "Release signing: ENABLED (using repository keystore secret)"
+          else
+            echo "Release signing: fallback to debug keystore (set ANDROID_KEYSTORE_* secrets for persistent upgrades)"
+          fi
+
       - name: Run Android unit tests
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Build Debug & Release APKs
+        env:
+          ATLAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ATLAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ATLAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleDebug assembleRelease --no-daemon
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/atlas-release.jks"
 
       - name: Rename APKs for download
         run: |
-          VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/AtlasServer-v${VERSION}-universal-debug.apk"
-          cp app/build/outputs/apk/release/app-release.apk "dist/AtlasServer-v${VERSION}-universal-release.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/AtlasServer-v${ATLAS_VERSION_NAME}-universal-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/AtlasServer-v${ATLAS_VERSION_NAME}-universal-release.apk"
           ls -lh dist/
 
       - name: Upload Atlas Server APKs

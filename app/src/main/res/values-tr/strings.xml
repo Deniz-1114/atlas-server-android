@@ -60,6 +60,14 @@
     <string name="streams_refresh">Listeleri Yenile</string>
     <string name="streams_refreshing">Yenileniyor…</string>
     <string name="streams_refreshed">Katalog yenilendi: +%1$d yedek, +%2$d kanal.</string>
+    <string name="streams_health_check">Sağlık Kontrolü</string>
+    <string name="streams_health_checking">Taranıyor %1$d/%2$d…</string>
+    <string name="streams_health_preparing">Taranıyor…</string>
+    <string name="streams_health_started">Akış sağlık kontrolü arka planda başlatıldı…</string>
+    <string name="streams_health_ok">%1$d aktif</string>
+    <string name="streams_health_geo">%1$d bölge kısıtlı</string>
+    <string name="streams_health_dead">%1$d çevrimdışı</string>
+    <string name="streams_health_hint">Çalışan HTTPS yedekleri otomatik olarak çevrimdışı ve bölge kısıtlı akışların önüne alınır.</string>
     <string name="streams_include_new_title">Eşleşmeyen yeni kanalları ekle</string>
     <string name="streams_include_new_desc">Temel katalogda olmayan kanalları da ekler. Yalnızca mevcut kanallara yedek eklemek için kapatın.</string>
     <string name="streams_builtins_title">Açık Ücretsiz (FTA) Listeler</string>

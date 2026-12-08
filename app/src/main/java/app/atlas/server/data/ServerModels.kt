@@ -163,6 +163,22 @@ data class CatalogStats(
     val sources: List<SourceMergeResult> = emptyList()
 )
 
+@Serializable
+data class StreamHealthSummary(
+    val running: Boolean = false,
+    val checked: Int = 0,
+    val total: Int = 0,
+    @SerialName("ok_count") val okCount: Int = 0,
+    @SerialName("geo_count") val geoCount: Int = 0,
+    @SerialName("dead_count") val deadCount: Int = 0,
+    @SerialName("unknown_count") val unknownCount: Int = 0,
+    @SerialName("started_at") val startedAt: Long = 0L,
+    @SerialName("finished_at") val finishedAt: Long = 0L
+) {
+    val hasResults: Boolean
+        get() = okCount > 0 || geoCount > 0 || deadCount > 0
+}
+
 data class ServerSettings(
     val bindLan: Boolean = true,
     val port: Int = DEFAULT_PORT,
@@ -216,6 +232,7 @@ data class ServerStatus(
     val lanUrl: String = "",
     val authActive: Boolean = false,
     val keepAwakeActive: Boolean = false,
+    val networkRevision: Long = 0L,
     val error: String? = null
 ) {
     val isRunning: Boolean

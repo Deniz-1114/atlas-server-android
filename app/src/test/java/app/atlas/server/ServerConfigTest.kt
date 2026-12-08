@@ -1,6 +1,7 @@
 package app.atlas.server
 
 import app.atlas.server.data.AtlasJson
+import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.CustomM3USource
 import app.atlas.server.data.ExtraSourcesConfig
@@ -8,6 +9,7 @@ import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
+import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.deriveSourceNameFromUrl
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
@@ -178,5 +180,20 @@ class ServerConfigTest {
         assertEquals(84, health.extraBackupsCount)
         assertEquals(91, health.extraChannelsCount)
         assertEquals(3, health.activeExtraSourcesCount)
+    }
+
+    @Test
+    fun streamHealthSummaryDecodesAndBulgariaPresetExists() {
+        val raw = """{"running":false,"checked":120,"total":120,"ok_count":85,"geo_count":10,"dead_count":25,"unknown_count":0,"started_at":1765000000,"finished_at":1765000040}"""
+        val summary = AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
+        assertFalse(summary.running)
+        assertEquals(120, summary.checked)
+        assertEquals(85, summary.okCount)
+        assertEquals(10, summary.geoCount)
+        assertEquals(25, summary.deadCount)
+        assertTrue(summary.hasResults)
+
+        val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "freetv_bg" }
+        assertTrue(bg != null && !bg.defaultEnabled)
     }
 }

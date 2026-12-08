@@ -267,3 +267,40 @@ func GetExtraSourcesStats() string {
 	}
 	return string(raw)
 }
+
+// GetExtraSourcesConfig returns the current persisted live.ExtraSourcesConfig encoded as JSON.
+func GetExtraSourcesConfig(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	cfg := live.GetExtraSourcesConfig()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// StartStreamHealthCheck triggers a non-blocking background stream health scan and returns JSON summary.
+func StartStreamHealthCheck(dataDir string, force bool) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	summary := live.StartStreamHealthCheck(force)
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetStreamHealthSummary returns the current/last stream health check summary encoded as JSON.
+func GetStreamHealthSummary() string {
+	summary := live.GetStreamHealthSummary()
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
