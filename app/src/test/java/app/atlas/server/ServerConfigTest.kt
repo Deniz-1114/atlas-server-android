@@ -211,7 +211,7 @@ class ServerConfigTest {
         assertTrue(m != null && m.size >= 21 && m.modules.size == m.size * m.size)
         // Top-left finder pattern corner is always filled in a standard QR code
         assertTrue(m!!.get(0, 0))
-        assertEquals(null, generateQrMatrix("   "))
+        assertNull(generateQrMatrix("   "))
     }
 
     @Test

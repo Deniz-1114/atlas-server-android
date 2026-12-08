@@ -220,6 +220,13 @@ fun AtlasServerScreen() {
     var backupBusy by remember { mutableStateOf(false) }
     var includeCredsInBackup by remember { mutableStateOf(false) }
 
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -312,13 +319,6 @@ fun AtlasServerScreen() {
             } finally {
                 backupBusy = false
             }
-        }
-    }
-
-    fun showMessage(message: String) {
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(message)
         }
     }
 
@@ -1807,7 +1807,7 @@ private fun SettingsTabContent(
             Spacer(modifier = Modifier.height(10.dp))
             SettingToggleRow(
                 title = stringResource(R.string.settings_backup_include_creds),
-                subtitle = stringResource(R.string.settings_backup_include_creds_warn),
+                description = stringResource(R.string.settings_backup_include_creds_warn),
                 checked = includeCredsInBackup,
                 onCheckedChange = onToggleIncludeCredsInBackup
             )
