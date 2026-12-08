@@ -2,6 +2,8 @@ package stream
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -108,20 +110,26 @@ func TestRevivedProvidersViaMultiResolver(t *testing.T) {
 }
 
 func TestFilterAndSortStreamsByAudio(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4.0,\nseg0.ts\n"))
+	}))
+	defer ts.Close()
+
 	sourceSub := providers.StreamSource{
-		URL:       "https://example.com/sub_1080p.m3u8",
+		URL:       ts.URL + "/sub_1080p.m3u8",
 		Quality:   "1080p",
 		AudioType: providers.AudioTypeSub,
 		Title:     "Film • [TR Altyazı] • 1080p",
 	}
 	sourceDub := providers.StreamSource{
-		URL:       "https://example.com/dub_1080p.m3u8",
+		URL:       ts.URL + "/dub_1080p.m3u8",
 		Quality:   "1080p",
 		AudioType: providers.AudioTypeDub,
 		Title:     "Film • [TR Dublaj] • 1080p",
 	}
 	sourceEnDub := providers.StreamSource{
-		URL:       "https://example.com/endub_1080p.m3u8",
+		URL:       ts.URL + "/endub_1080p.m3u8",
 		Quality:   "1080p",
 		AudioType: providers.AudioTypeEnDub,
 		Title:     "Anime • İngilizce Dublaj • 1080p",
