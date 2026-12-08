@@ -143,6 +143,11 @@ func (d *Database) migrate() error {
 
 // Close closes the database connection.
 func (d *Database) Close() error {
+	globalDBMu.Lock()
+	if globalDB == d {
+		globalDB = nil
+	}
+	globalDBMu.Unlock()
 	if d.db != nil {
 		return d.db.Close()
 	}

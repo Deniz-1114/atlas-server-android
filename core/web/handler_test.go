@@ -51,6 +51,9 @@ func setupTestServer(t *testing.T, multiUser bool) (*config.Config, *auth.Databa
 		if err != nil {
 			t.Fatalf("InitDB error: %v", err)
 		}
+		t.Cleanup(func() {
+			_ = db.Close()
+		})
 	}
 
 	cache := vfs.NewMemoryCache()

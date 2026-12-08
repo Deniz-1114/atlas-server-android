@@ -32,7 +32,15 @@ jobs:
 
       - name: Run Go unit tests (mobile, auth, live, web, vfs, stream)
         working-directory: core
-        run: go test -v -short ./mobile ./auth ./live ./web ./vfs ./stream
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! go test -v -short ./mobile ./auth ./live ./web ./vfs ./stream 2>&1 | tee /tmp/go-test.log; then
+            grep -E '(^FAIL|--- FAIL:|_test\.go:[0-9]+:|\.go:[0-9]+:[0-9]+:|^# )' /tmp/go-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v3
