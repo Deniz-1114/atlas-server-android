@@ -125,6 +125,7 @@ import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
+import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
 import app.atlas.server.data.isValidLanCredentials
@@ -195,6 +196,7 @@ fun AtlasServerScreen() {
     var logsText by remember { mutableStateOf("") }
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var catalogStats by remember { mutableStateOf<CatalogStats?>(null) }
+    var streamHealth by remember { mutableStateOf<StreamHealthSummary?>(null) }
     var reloadingStreams by remember { mutableStateOf(false) }
 
     fun showMessage(message: String) {
@@ -253,9 +255,12 @@ fun AtlasServerScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Update address preview whenever bind mode or port changes.
-    LaunchedEffect(status.phase, status.host, status.port, settings.bindLan, settings.port) {
+    // Update address preview whenever bind mode, port, or active network changes.
+    LaunchedEffect(status.phase, status.host, status.port, status.lanUrl, status.networkRevision, settings.bindLan, settings.port) {
         refreshAddresses()
+        if (status.isRunning && status.networkRevision > 1L) {
+            refreshHealthNow()
+        }
     }
 
     // Poll /health shortly after start and gently every 20 seconds while running.
@@ -295,9 +300,24 @@ fun AtlasServerScreen() {
         }
     }
 
-    // Load latest extra-stream catalog stats when opening the Streams tab.
+    // Load latest extra-stream config (syncing any Web UI edits), catalog stats, and stream health.
     LaunchedEffect(activeTab, status.phase) {
         if (activeTab != ServerTab.STREAMS) return@LaunchedEffect
+        val extraFileExists = withContext(Dispatchers.IO) {
+            File(context.filesDir, "extra_sources.json").isFile
+        }
+        if (extraFileExists) {
+            val diskCfg = withContext(Dispatchers.IO) {
+                AtlasServerService.getExtraSourcesConfig(context)
+            }
+            val currentCfg = app.settings.settingsFlow.first().toExtraSourcesConfig()
+            if (diskCfg != null && diskCfg != currentCfg) {
+                app.settings.replaceExtraSourcesConfig(diskCfg)
+            }
+        }
+        streamHealth = withContext(Dispatchers.IO) {
+            AtlasServerService.getStreamHealthSummary()
+        }
         val latest = withContext(Dispatchers.IO) {
             AtlasServerService.getExtraSourcesStats()
         }
@@ -308,7 +328,9 @@ fun AtlasServerScreen() {
             try {
                 val current = app.settings.settingsFlow.first()
                 val loaded = withContext(Dispatchers.IO) {
-                    AtlasServerService.syncExtraSources(context, current.toExtraSourcesConfig())
+                    if (!extraFileExists) {
+                        AtlasServerService.syncExtraSources(context, current.toExtraSourcesConfig())
+                    }
                     AtlasServerService.reloadLiveCatalog(context)
                 }
                 if (loaded != null) {
@@ -316,6 +338,12 @@ fun AtlasServerScreen() {
                 }
             } finally {
                 reloadingStreams = false
+            }
+        }
+        while (streamHealth?.running == true) {
+            delay(2_000L)
+            streamHealth = withContext(Dispatchers.IO) {
+                AtlasServerService.getStreamHealthSummary()
             }
         }
     }
@@ -429,8 +457,26 @@ fun AtlasServerScreen() {
                     ServerTab.STREAMS -> StreamsTabContent(
                         settings = settings,
                         catalogStats = catalogStats,
+                        healthSummary = streamHealth,
                         reloading = reloadingStreams,
                         onRefreshCatalog = { syncAndReloadStreams(showRefreshedToast = true) },
+                        onStartHealthCheck = {
+                            scope.launch {
+                                val started = withContext(Dispatchers.IO) {
+                                    AtlasServerService.startStreamHealthCheck(context, force = true)
+                                }
+                                if (started != null) {
+                                    streamHealth = started
+                                    showMessage(context.getString(R.string.streams_health_started))
+                                    while (streamHealth?.running == true) {
+                                        delay(2_000L)
+                                        streamHealth = withContext(Dispatchers.IO) {
+                                            AtlasServerService.getStreamHealthSummary()
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onToggleIncludeNew = { enabled ->
                             scope.launch {
                                 app.settings.updateIncludeNewExtraChannels(enabled)

@@ -129,12 +129,14 @@ func lookupVerifiedBackups(channelID, channelName string) []string {
 
 // LiveSourceInfo is returned by DiscoverChannelSources for the Web UI.
 type LiveSourceInfo struct {
-	Index   int    `json:"index"`
-	Name    string `json:"name"`
-	Title   string `json:"title"`
-	Quality string `json:"quality"`
-	Format  string `json:"format"`
-	Alive   bool   `json:"alive"`
+	Index        int    `json:"index"`
+	Name         string `json:"name"`
+	Title        string `json:"title"`
+	Quality      string `json:"quality"`
+	Format       string `json:"format"`
+	Alive        bool   `json:"alive"`
+	HealthStatus string `json:"health_status,omitempty"`
+	LatencyMs    int64  `json:"latency_ms,omitempty"`
 }
 
 type cachedLiveResult struct {
@@ -537,6 +539,9 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 
 	wg.Wait()
 
+	// Prioritize healthy HTTPS (then HTTP) mirrors and deprioritize geo-blocked / dead URLs.
+	SortStreamSourcesByHealth(official)
+
 	// Order: Official streams first, then Kool.ws, then Sports platforms
 	candidates := make([]providers.StreamSource, 0, len(official)+len(koolList)+len(sportList))
 	candidates = append(candidates, official...)
@@ -660,14 +665,21 @@ func (m *Manager) DiscoverChannelSources(ctx context.Context, targetID string) (
 
 	infos := make([]LiveSourceInfo, 0, len(candidates))
 	for i, c := range candidates {
-		infos = append(infos, LiveSourceInfo{
+		info := LiveSourceInfo{
 			Index:   i,
 			Name:    c.Name,
 			Title:   c.Title,
 			Quality: providers.NormalizeQuality(c.Quality),
 			Format:  c.Format,
 			Alive:   aliveFlags[i],
-		})
+		}
+		if he, ok := GetURLHealth(c.URL); ok {
+			info.HealthStatus = he.Status
+			info.LatencyMs = he.LatencyMs
+		} else if aliveFlags[i] {
+			info.HealthStatus = HealthStatusOK
+		}
+		infos = append(infos, info)
 	}
 	return ch, infos
 }

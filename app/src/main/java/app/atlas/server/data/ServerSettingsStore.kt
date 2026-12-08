@@ -189,6 +189,15 @@ class ServerSettingsStore(private val context: Context) {
         return getSettings().toExtraSourcesConfig()
     }
 
+    suspend fun replaceExtraSourcesConfig(config: ExtraSourcesConfig) {
+        val validBuiltins = config.enabledBuiltins.filter { it in VALID_BUILTIN_IDS }.distinct()
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_INCLUDE_NEW_EXTRA_CHANNELS] = config.includeNewChannels
+            prefs[KEY_ENABLED_BUILTINS] = AtlasJson.encodeToString(stringListSerializer, validBuiltins)
+            prefs[KEY_CUSTOM_SOURCES] = AtlasJson.encodeToString(customListSerializer, config.customSources)
+        }
+    }
+
     private fun decodeCustomSources(raw: String?): List<CustomM3USource> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching { AtlasJson.decodeFromString(customListSerializer, raw) }

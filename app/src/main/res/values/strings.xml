@@ -60,6 +60,14 @@
     <string name="streams_refresh">Refresh Playlists</string>
     <string name="streams_refreshing">Refreshing…</string>
     <string name="streams_refreshed">Catalog refreshed: +%1$d mirrors, +%2$d channels.</string>
+    <string name="streams_health_check">Check Health</string>
+    <string name="streams_health_checking">Checking %1$d/%2$d…</string>
+    <string name="streams_health_preparing">Checking…</string>
+    <string name="streams_health_started">Checking stream availability in the background…</string>
+    <string name="streams_health_ok">%1$d online</string>
+    <string name="streams_health_geo">%1$d geo-blocked</string>
+    <string name="streams_health_dead">%1$d offline</string>
+    <string name="streams_health_hint">Working HTTPS mirrors are automatically prioritized ahead of offline or geo-blocked feeds.</string>
     <string name="streams_include_new_title">Add unmatched new channels</string>
     <string name="streams_include_new_desc">Include channels from extra playlists that are not already in the base catalog. Turn off to attach backups only.</string>
     <string name="streams_builtins_title">Public Free-to-Air Playlists</string>

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.CustomM3USource
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.SourceMergeResult
+import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.deriveSourceNameFromUrl
 import app.atlas.server.data.isValidHttpUrl
 import app.atlas.server.ui.components.ActionPillButton
@@ -82,8 +84,10 @@ private const val MAX_IMPORT_M3U_BYTES = 6 * 1024 * 1024
 internal fun StreamsTabContent(
     settings: ServerSettings,
     catalogStats: CatalogStats?,
+    healthSummary: StreamHealthSummary?,
     reloading: Boolean,
     onRefreshCatalog: () -> Unit,
+    onStartHealthCheck: () -> Unit,
     onToggleIncludeNew: (Boolean) -> Unit,
     onToggleBuiltin: (String, Boolean) -> Unit,
     onAddCustomSource: (CustomM3USource) -> Unit,
@@ -205,9 +209,9 @@ internal fun StreamsTabContent(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ActionPillButton(
                     text = stringResource(if (reloading) R.string.streams_refreshing else R.string.streams_refresh),
@@ -216,13 +220,65 @@ internal fun StreamsTabContent(
                     enabled = !reloading,
                     onClick = onRefreshCatalog
                 )
-                if (reloading) {
+                val hs = healthSummary
+                val scanning = hs?.running == true
+                val healthLabel = when {
+                    scanning && hs != null && hs.total > 0 ->
+                        stringResource(R.string.streams_health_checking, hs.checked, hs.total)
+                    scanning ->
+                        stringResource(R.string.streams_health_preparing)
+                    else ->
+                        stringResource(R.string.streams_health_check)
+                }
+                ActionPillButton(
+                    text = healthLabel,
+                    icon = Icons.Rounded.NetworkCheck,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !reloading && !scanning,
+                    onClick = onStartHealthCheck
+                )
+                if (reloading || scanning) {
                     CircularProgressIndicator(
                         color = colors.accent,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.CenterVertically)
                     )
                 }
+            }
+
+            if (healthSummary != null && healthSummary.hasResults) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatusBadge(
+                        label = stringResource(R.string.streams_health_ok, healthSummary.okCount),
+                        tint = colors.success,
+                        dot = true
+                    )
+                    if (healthSummary.geoCount > 0) {
+                        StatusBadge(
+                            label = stringResource(R.string.streams_health_geo, healthSummary.geoCount),
+                            tint = colors.gold
+                        )
+                    }
+                    if (healthSummary.deadCount > 0) {
+                        StatusBadge(
+                            label = stringResource(R.string.streams_health_dead, healthSummary.deadCount),
+                            tint = colors.error
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.streams_health_hint),
+                    color = colors.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
             }
         }
 

@@ -2,6 +2,8 @@ package live
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -205,6 +207,8 @@ func SetDataDir(dir string) {
 		}
 	}
 	extraMu.Unlock()
+
+	loadStreamHealthFromDisk(clean)
 }
 
 // GetExtraSourcesConfig returns the current extra-playlist configuration.
@@ -246,6 +250,126 @@ func GetCatalogStats() CatalogStats {
 	cp.Sources = make([]SourceMergeResult, len(lastStats.Sources))
 	copy(cp.Sources, lastStats.Sources)
 	return cp
+}
+
+// IsValidExtraHTTPURL returns true if raw is a valid http:// or https:// URL with a non-empty host.
+func IsValidExtraHTTPURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return scheme == "http" || scheme == "https"
+}
+
+func randomSourceHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// SaveCustomM3UFile validates and writes an uploaded M3U playlist strictly under <dataDir>/m3u/.
+func SaveCustomM3UFile(label string, content string) (ExtraSource, error) {
+	if len(content) == 0 {
+		return ExtraSource{}, fmt.Errorf("empty playlist")
+	}
+	if len(content) > maxExtraM3UBytes {
+		return ExtraSource{}, fmt.Errorf("playlist exceeds 6 MB limit")
+	}
+	if !strings.Contains(strings.ToUpper(content), "#EXTINF") {
+		return ExtraSource{}, fmt.Errorf("playlist does not contain valid #EXTINF entries")
+	}
+
+	extraMu.RLock()
+	dir := extraDir
+	extraMu.RUnlock()
+	if dir == "" {
+		return ExtraSource{}, fmt.Errorf("server data directory is not configured")
+	}
+
+	m3uDir := filepath.Join(dir, "m3u")
+	if err := os.MkdirAll(m3uDir, 0755); err != nil {
+		return ExtraSource{}, err
+	}
+
+	id := "file_" + randomSourceHex(5)
+	fileName := id + ".m3u"
+	if err := os.WriteFile(filepath.Join(m3uDir, fileName), []byte(content), 0644); err != nil {
+		return ExtraSource{}, err
+	}
+
+	cleanLabel := strings.TrimSpace(label)
+	cleanLabel = strings.TrimSuffix(cleanLabel, ".m3u8")
+	cleanLabel = strings.TrimSuffix(cleanLabel, ".m3u")
+	cleanLabel = strings.TrimSpace(cleanLabel)
+	if cleanLabel == "" {
+		cleanLabel = "Local M3U"
+	}
+	if len(cleanLabel) > 48 {
+		cleanLabel = cleanLabel[:48]
+	}
+
+	return ExtraSource{
+		ID:       id,
+		Name:     cleanLabel,
+		Kind:     "file",
+		FileName: fileName,
+		Enabled:  true,
+	}, nil
+}
+
+// DeleteCustomM3UFile deletes a local custom M3U file strictly inside <dataDir>/m3u/.
+func DeleteCustomM3UFile(fileName string) {
+	base := filepath.Base(strings.TrimSpace(fileName))
+	if base == "" || base == "." || base == ".." {
+		return
+	}
+	extraMu.RLock()
+	dir := extraDir
+	extraMu.RUnlock()
+	if dir == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, "m3u", base))
+}
+
+// RemoveCustomSourceByID removes a custom extra source by ID, deleting its local file if applicable.
+func RemoveCustomSourceByID(id string) (ExtraSourcesConfig, bool, error) {
+	target := strings.TrimSpace(id)
+	if target == "" {
+		return GetExtraSourcesConfig(), false, nil
+	}
+	cfg := GetExtraSourcesConfig()
+	next := make([]ExtraSource, 0, len(cfg.CustomSources))
+	removed := false
+	var fileToDelete string
+	for _, s := range cfg.CustomSources {
+		if s.ID == target {
+			removed = true
+			if s.Kind == "file" && s.FileName != "" {
+				fileToDelete = s.FileName
+			}
+			continue
+		}
+		next = append(next, s)
+	}
+	if !removed {
+		return cfg, false, nil
+	}
+	cfg.CustomSources = next
+	if err := SetExtraSourcesConfig(cfg); err != nil {
+		return cfg, false, err
+	}
+	if fileToDelete != "" {
+		DeleteCustomM3UFile(fileToDelete)
+	}
+	return GetExtraSourcesConfig(), true, nil
 }
 
 func cloneExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {

@@ -8,6 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -22,16 +27,20 @@ import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
+import app.atlas.server.data.StreamHealthSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobile.Mobile
+import java.io.File
 
 class AtlasServerService : Service() {
 
@@ -39,6 +48,8 @@ class AtlasServerService : Service() {
     private val engineMutex = Mutex()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkDebounceJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -78,8 +89,8 @@ class AtlasServerService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Android 15 (API 35+) enforces a rolling timeout on dataSync foreground services
-        // unless exempted from battery restrictions. Stop cleanly to avoid RemoteServiceException.
+        // Handle OS foreground-service timeout callbacks cleanly to avoid RemoteServiceException
+        // (specialUse removes Android 15's 6-hour dataSync limit, kept as defensive safety net).
         runCatching { Mobile.appendLog("Foreground service timeout reached; stopping server.") }
         scope.launch {
             engineMutex.withLock {
@@ -95,6 +106,7 @@ class AtlasServerService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
         runCatching {
             if (Mobile.isRunning()) {
                 Mobile.stopServer()
@@ -118,14 +130,14 @@ class AtlasServerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notification)
         }
     }
 
-    private fun startOrRestartLocked(settings: ServerSettings, forceRestart: Boolean) {
+    private suspend fun startOrRestartLocked(settings: ServerSettings, forceRestart: Boolean) {
         val prev = _state.value
         val sameConfig = prev.phase == ServerPhase.RUNNING &&
             Mobile.isRunning() &&
@@ -158,7 +170,15 @@ class AtlasServerService : Service() {
             }
             releaseLocks()
 
-            syncExtraSources(applicationContext, settings.toExtraSourcesConfig())
+            val extraFile = File(filesDir, "extra_sources.json")
+            if (extraFile.isFile) {
+                val diskCfg = getExtraSourcesConfig(applicationContext)
+                if (diskCfg != null && diskCfg != settings.toExtraSourcesConfig()) {
+                    AtlasServerApp.instance.settings.replaceExtraSourcesConfig(diskCfg)
+                }
+            } else {
+                syncExtraSources(applicationContext, settings.toExtraSourcesConfig())
+            }
 
             Mobile.startServerWithAuth(
                 filesDir.absolutePath,
@@ -169,6 +189,7 @@ class AtlasServerService : Service() {
             )
 
             applyLocks(settings.keepAwake)
+            registerNetworkCallback()
 
             val base = Mobile.getBaseURL().ifBlank { "http://127.0.0.1:${settings.port}" }
             val lan = if (settings.bindLan) Mobile.getLANURL() else ""
@@ -187,11 +208,13 @@ class AtlasServerService : Service() {
                 lanUrl = lan,
                 authActive = settings.effectiveAuthActive,
                 keepAwakeActive = settings.keepAwake,
+                networkRevision = prev.networkRevision + 1L,
                 error = null
             )
             _state.value = runningStatus
             updateRunningNotification(runningStatus)
         } catch (e: Exception) {
+            unregisterNetworkCallback()
             releaseLocks()
             val message = e.message?.takeIf { it.isNotBlank() } ?: getString(R.string.err_start_failed)
             runCatching { Mobile.appendLog("Start error: $message") }
@@ -212,6 +235,7 @@ class AtlasServerService : Service() {
     private fun stopEngineLocked(nextPhase: ServerPhase, error: String?) {
         val prev = _state.value
         _state.value = prev.copy(phase = ServerPhase.STOPPING, error = null)
+        unregisterNetworkCallback()
         runCatching {
             if (Mobile.isRunning()) {
                 Mobile.stopServer()
@@ -226,8 +250,60 @@ class AtlasServerService : Service() {
             lanUrl = "",
             authActive = false,
             keepAwakeActive = false,
+            networkRevision = prev.networkRevision,
             error = error
         )
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = scheduleNetworkRefresh()
+            override fun onLost(network: Network) = scheduleNetworkRefresh()
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) =
+                scheduleNetworkRefresh()
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+            .build()
+        val ok = runCatching { cm.registerNetworkCallback(request, cb) }.isSuccess
+        if (ok) {
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        networkDebounceJob?.cancel()
+        networkDebounceJob = null
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun scheduleNetworkRefresh() {
+        networkDebounceJob?.cancel()
+        networkDebounceJob = scope.launch {
+            delay(600L)
+            val current = _state.value
+            if (!current.isRunning || !Mobile.isRunning()) return@launch
+            val newLan = if (current.isLanBound) {
+                runCatching { Mobile.getLANURL() }.getOrDefault("")
+            } else {
+                ""
+            }
+            val updated = current.copy(
+                lanUrl = newLan,
+                networkRevision = current.networkRevision + 1L
+            )
+            _state.value = updated
+            if (current.isLanBound && newLan != current.lanUrl) {
+                val label = newLan.ifBlank { current.baseUrl }
+                runCatching { Mobile.appendLog("Network changed — updated URL: $label") }
+                updateRunningNotification(updated)
+            }
+        }
     }
 
     private fun applyLocks(enabled: Boolean) {
@@ -427,6 +503,24 @@ class AtlasServerService : Service() {
             val raw = Mobile.getExtraSourcesStats()
             if (raw.isBlank()) null
             else AtlasJson.decodeFromString(CatalogStats.serializer(), raw)
+        }.getOrNull()
+
+        fun getExtraSourcesConfig(context: Context): ExtraSourcesConfig? = runCatching {
+            val raw = Mobile.getExtraSourcesConfig(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(ExtraSourcesConfig.serializer(), raw)
+        }.getOrNull()
+
+        fun startStreamHealthCheck(context: Context, force: Boolean = true): StreamHealthSummary? = runCatching {
+            val raw = Mobile.startStreamHealthCheck(context.filesDir.absolutePath, force)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
+        }.getOrNull()
+
+        fun getStreamHealthSummary(): StreamHealthSummary? = runCatching {
+            val raw = Mobile.getStreamHealthSummary()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
         }.getOrNull()
     }
 }
