@@ -13,6 +13,7 @@ import (
 
 	"anthology-dav/auth"
 	"anthology-dav/config"
+	"anthology-dav/live"
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
@@ -21,6 +22,13 @@ import (
 func setupTestServer(t *testing.T, multiUser bool) (*config.Config, *auth.Database, *Handler, http.Handler) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
+	live.SetDataDir(tmpDir)
+	_ = live.SetExtraSourcesConfig(live.ExtraSourcesConfig{
+		IncludeNewChannels: true,
+		EnabledBuiltins:    []string{},
+		CustomSources:      []live.ExtraSource{},
+	})
+	_ = live.SetChannelPrefs(map[string]live.ChannelPref{})
 
 	cfg := &config.Config{
 		Host:              "127.0.0.1",
@@ -302,6 +310,71 @@ func TestLiveTVEndpoints(t *testing.T) {
 	}
 	if !strings.Contains(wLive.Body.String(), "/proxy/media?u=") {
 		t.Fatalf("Expected rewritten HLS playlist, got: %s", wLive.Body.String())
+	}
+}
+
+func TestTier2LivePrefsAndBackupAPI(t *testing.T) {
+	_, _, _, mux := setupTestServer(t, false)
+
+	// 1. Favorite & rename TRT 1, hide ATV
+	reqFav := httptest.NewRequest("PUT", "/api/live/prefs/tv%3ATRT1.tr", strings.NewReader(`{"favorite":true,"custom_name":"TRT 1 Ana"}`))
+	wFav := httptest.NewRecorder()
+	mux.ServeHTTP(wFav, reqFav)
+	if wFav.Code != http.StatusOK {
+		t.Fatalf("PUT /api/live/prefs failed (%d): %s", wFav.Code, wFav.Body.String())
+	}
+
+	reqHide := httptest.NewRequest("PUT", "/api/live/prefs/tv%3AATV.tr", strings.NewReader(`{"hidden":true}`))
+	wHide := httptest.NewRecorder()
+	mux.ServeHTTP(wHide, reqHide)
+	if wHide.Code != http.StatusOK {
+		t.Fatalf("PUT hide failed (%d): %s", wHide.Code, wHide.Body.String())
+	}
+
+	// 2. /live.m3u should list renamed TRT 1 first in Favorites group and omit ATV
+	reqM3U := httptest.NewRequest("GET", "/live.m3u", nil)
+	reqM3U.Host = "127.0.0.1:8085"
+	wM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wM3U, reqM3U)
+	m3u := wM3U.Body.String()
+	if !strings.Contains(m3u, `group-title="★ Favoriler",TRT 1 Ana`) {
+		t.Fatalf("expected renamed favorite TRT 1 in /live.m3u, got head: %s", m3u[:min(len(m3u), 400)])
+	}
+	if strings.Contains(m3u, "/live/stream?id=tv%3AATV.tr") {
+		t.Fatalf("expected hidden ATV channel omitted from /live.m3u")
+	}
+
+	// 3. Export backup JSON & verify channel_prefs included
+	reqExp := httptest.NewRequest("GET", "/api/backup?download=1", nil)
+	wExp := httptest.NewRecorder()
+	mux.ServeHTTP(wExp, reqExp)
+	if wExp.Code != http.StatusOK || !strings.Contains(wExp.Header().Get("Content-Disposition"), "atlas-server-backup-") {
+		t.Fatalf("GET /api/backup failed (%d, cd=%q)", wExp.Code, wExp.Header().Get("Content-Disposition"))
+	}
+	backupRaw := wExp.Body.String()
+	if !strings.Contains(backupRaw, "TRT 1 Ana") {
+		t.Fatalf("expected TRT 1 Ana override in exported backup")
+	}
+
+	// 4. Reset prefs via bulk endpoint, then restore from backup JSON
+	reqReset := httptest.NewRequest("POST", "/api/live/prefs/bulk", strings.NewReader(`{"action":"reset_all"}`))
+	wReset := httptest.NewRecorder()
+	mux.ServeHTTP(wReset, reqReset)
+	if wReset.Code != http.StatusOK {
+		t.Fatalf("bulk reset failed: %d", wReset.Code)
+	}
+	if s := live.GetChannelPrefsSummary(); s.TotalOverrides != 0 {
+		t.Fatalf("expected 0 overrides after reset, got %+v", s)
+	}
+
+	reqRes := httptest.NewRequest("POST", "/api/backup/restore", strings.NewReader(backupRaw))
+	wRes := httptest.NewRecorder()
+	mux.ServeHTTP(wRes, reqRes)
+	if wRes.Code != http.StatusOK {
+		t.Fatalf("POST /api/backup/restore failed (%d): %s", wRes.Code, wRes.Body.String())
+	}
+	if s := live.GetChannelPrefsSummary(); s.FavoriteCount != 1 || s.HiddenCount != 1 {
+		t.Fatalf("expected restored prefs (1 fav, 1 hidden), got %+v", s)
 	}
 }
 

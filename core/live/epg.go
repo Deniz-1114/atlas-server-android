@@ -36,6 +36,23 @@ type ChannelNowNext struct {
 	Next       *EPGProgramme `json:"next,omitempty"`
 }
 
+// EPGRegionPreset describes a curated regional XMLTV feed group.
+type EPGRegionPreset struct {
+	Code  string   `json:"code"`
+	Name  string   `json:"name"`
+	Feeds []string `json:"feeds"`
+}
+
+// EPGStatus summarizes the loaded XMLTV electronic program guide.
+type EPGStatus struct {
+	ChannelsMatched int      `json:"channels_matched"`
+	TotalProgrammes int      `json:"total_programmes"`
+	ActiveRegions   []string `json:"active_regions"`
+	CustomURLs      []string `json:"custom_urls"`
+	LastUpdated     int64    `json:"last_updated,omitempty"`
+	Refreshing      bool     `json:"refreshing"`
+}
+
 var epgSources = []struct {
 	Name string
 	URL  string
@@ -46,6 +63,73 @@ var epgSources = []struct {
 	{"open-epg-tr4", "https://www.open-epg.com/files/turkey4.xml.gz"},
 	{"epgshare01-tr1", "https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz"},
 	{"iptv-epg-tr", "https://iptv-epg.org/files/epg-tr.xml"},
+}
+
+var regionalEPGSources = []EPGRegionPreset{
+	{
+		Code: "az",
+		Name: "Azerbaijan (AZ)",
+		Feeds: []string{
+			"https://raw.githubusercontent.com/mammadow/az-tr-iptv/main/dist/epg.xml.gz",
+		},
+	},
+	{
+		Code: "bg",
+		Name: "Bulgaria (BG)",
+		Feeds: []string{
+			"https://www.open-epg.com/files/bulgaria.xml.gz",
+			"https://epgshare01.online/epgshare01/epg_ripper_BG1.xml.gz",
+			"https://iptv-epg.org/files/epg-bg.xml.gz",
+		},
+	},
+	{
+		Code: "cy",
+		Name: "Cyprus (CY)",
+		Feeds: []string{
+			"https://www.open-epg.com/files/cyprus.xml.gz",
+			"https://epgshare01.online/epgshare01/epg_ripper_CY1.xml.gz",
+		},
+	},
+}
+
+// BuiltinEPGRegions returns optional regional XMLTV feed presets (in addition to always-on TR).
+func BuiltinEPGRegions() []EPGRegionPreset {
+	out := make([]EPGRegionPreset, len(regionalEPGSources))
+	for i, p := range regionalEPGSources {
+		feeds := make([]string, len(p.Feeds))
+		copy(feeds, p.Feeds)
+		out[i] = EPGRegionPreset{Code: p.Code, Name: p.Name, Feeds: feeds}
+	}
+	return out
+}
+
+// EffectiveEPGRegions returns active region codes ("tr" always on, plus "az"/"bg"/"cy"
+// when explicitly enabled OR auto-matched from active playlist presets).
+func EffectiveEPGRegions(cfg ExtraSourcesConfig) []string {
+	active := map[string]bool{"tr": true}
+	for _, r := range cfg.EnabledEPGRegions {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if r == "az" || r == "bg" || r == "cy" {
+			active[r] = true
+		}
+	}
+	for _, pid := range cfg.EnabledBuiltins {
+		switch pid {
+		case "freetv_az", "iptv_org_az":
+			active["az"] = true
+		case "freetv_bg":
+			active["bg"] = true
+		case "iptv_org_cy":
+			active["cy"] = true
+		}
+	}
+	out := make([]string, 0, len(active))
+	for _, code := range []string{"tr", "az", "bg", "cy"} {
+		if active[code] {
+			out = append(out, code)
+		}
+	}
+	return out
 }
 
 var explicitEPGAliases = map[string]string{
@@ -128,10 +212,34 @@ var explicitEPGAliases = map[string]string{
 	"tmbtv": "TMBTV.tr", "tatlisestv": "tatlisestv.tr", "meltemtv": "meltemtv.tr",
 	"mtvlive": "mtvlive.tr", "dosttv": "dosttv.tr", "rehbertv": "rehbertv.tr",
 	"semerkandtv": "semerkandtv.tr", "lalegultv": "lalegultv.tr", "sat7turk": "sat7turk.tr", "tv5": "tv5.tr",
+	// Bulgaria FTA aliases
+	"bnt1": "BNT1.bg", "bnt1hd": "BNT1.bg", "bnt1bulgaria": "BNT1.bg",
+	"bnt2": "BNT2.bg", "bnt2hd": "BNT2.bg",
+	"bnt3": "BNT3.bg", "bnt3hd": "BNT3.bg",
+	"bnt4": "BNT4.bg", "bntworld": "BNT4.bg",
+	"citytv": "CityTV.bg", "city": "CityTV.bg",
+	"euronewsbulgaria": "EuronewsBulgaria.bg", "euronewsbg": "EuronewsBulgaria.bg",
+	"tv1bg": "TV1.bg", "tv1bulgaria": "TV1.bg",
+	// Azerbaijan FTA aliases
+	"aztv": "AzTV.az", "azertv": "AzTV.az",
+	"ictimai": "IctimaiTV.az", "ictimaitv": "IctimaiTV.az", "itv": "IctimaiTV.az",
+	"xezertv": "XezerTV.az", "xazartv": "XezerTV.az", "khazartv": "XezerTV.az",
+	"azadtv": "AzadTV.az", "azadazerbaycan": "AzadTV.az",
+	"spacetv": "SpaceTV.az", "medeniyyettv": "MedeniyyetTV.az",
+	"realtv": "RealTV.az", "arbtv": "ARB.az", "arb24": "ARB24.az", "arbgunes": "ARBGunes.az",
+	"bakutv": "BakuTV.az", "dunyatv": "DunyaTV.az",
+	// Cyprus FTA aliases
+	"brt1": "BRT1.cy", "brt1hd": "BRT1.cy", "bayrak1": "BRT1.cy",
+	"brt2": "BRT2.cy", "brt3": "BRT3.cy",
+	"rik1": "RIK1.cy", "cybc1": "RIK1.cy",
+	"rik2": "RIK2.cy", "cybc2": "RIK2.cy",
+	"riksat": "RIKSat.cy", "sigmatv": "Sigma.cy", "alphacyprus": "AlphaCyprus.cy",
+	"ant1cyprus": "ANT1Cyprus.cy", "omegacyprus": "Omega.cy",
+	"kibristv": "KibrisTV.cy", "kanalsim": "KanalSim.cy", "kanalt": "KanalT.cy",
 }
 
 var (
-	reEPGNoise   = regexp.MustCompile(`\b(fhd|uhd|4k|hd|sd|turkiye|turkey|tr)\b`)
+	reEPGNoise   = regexp.MustCompile(`\b(fhd|uhd|4k|hd|sd|turkiye|turkey|tr|bulgaria|bg|azerbaijan|az|cyprus|cy)\b`)
 	reEPGNonAlnm = regexp.MustCompile(`[^a-z0-9]`)
 )
 
@@ -142,6 +250,19 @@ var trEPGReplacer = strings.NewReplacer(
 	"Ü", "u", "ü", "u",
 	"Ö", "o", "ö", "o",
 	"Ç", "c", "ç", "c",
+	// Azerbaijani
+	"Ə", "e", "ə", "e",
+	// Bulgarian Cyrillic -> Latin transliteration
+	"А", "a", "а", "a", "Б", "b", "б", "b", "В", "v", "в", "v",
+	"Г", "g", "г", "g", "Д", "d", "д", "d", "Е", "e", "е", "e",
+	"Ж", "zh", "ж", "zh", "З", "z", "з", "z", "И", "i", "и", "i",
+	"Й", "y", "й", "y", "К", "k", "к", "k", "Л", "l", "л", "l",
+	"М", "m", "м", "m", "Н", "n", "н", "n", "О", "o", "о", "o",
+	"П", "p", "п", "p", "Р", "r", "р", "r", "С", "s", "с", "s",
+	"Т", "t", "т", "t", "У", "u", "у", "u", "Ф", "f", "ф", "f",
+	"Х", "h", "х", "h", "Ц", "ts", "ц", "ts", "Ч", "ch", "ч", "ch",
+	"Ш", "sh", "ш", "sh", "Щ", "sht", "щ", "sht", "Ъ", "a", "ъ", "a",
+	"Ь", "", "ь", "", "Ю", "yu", "ю", "yu", "Я", "ya", "я", "ya",
 )
 
 func normEPGKey(s string) string {
@@ -152,7 +273,7 @@ func normEPGKey(s string) string {
 	if idx := strings.IndexByte(s, '@'); idx >= 0 {
 		s = s[:idx]
 	}
-	for _, suf := range []string{".tr", ".uk", ".us", ".de", ".fr", ".qa", ".cy", ".az"} {
+	for _, suf := range []string{".tr", ".uk", ".us", ".de", ".fr", ".qa", ".cy", ".az", ".bg", ".gr", ".ru"} {
 		if strings.HasSuffix(s, suf) {
 			s = s[:len(s)-len(suf)]
 			break
@@ -203,16 +324,17 @@ type xmlTVProg struct {
 	Desc    string `xml:"desc,omitempty"`
 }
 
-// EPGStore caches parsed Turkish XMLTV data and prebuilt guide.xml.gz.
+// EPGStore caches parsed multi-region XMLTV data and prebuilt guide.xml.gz.
 type EPGStore struct {
-	mu         sync.RWMutex
-	refreshMu  sync.Mutex
-	cacheDir   string
-	guideGZ    []byte
-	programmes map[string][]EPGProgramme
-	expiresAt  time.Time
-	refreshing bool
-	sourceURLs []string
+	mu          sync.RWMutex
+	refreshMu   sync.Mutex
+	cacheDir    string
+	guideGZ     []byte
+	programmes  map[string][]EPGProgramme
+	expiresAt   time.Time
+	lastUpdated int64
+	refreshing  bool
+	sourceURLs  []string
 }
 
 var defaultEPGStore = &EPGStore{
@@ -243,9 +365,36 @@ func (s *EPGStore) getURLs() []string {
 	if len(custom) > 0 {
 		return custom
 	}
-	urls := make([]string, len(epgSources))
-	for i, src := range epgSources {
-		urls[i] = src.URL
+	seen := make(map[string]bool)
+	urls := make([]string, 0, len(epgSources)+8)
+	add := func(u string) {
+		u = strings.TrimSpace(u)
+		low := strings.ToLower(u)
+		if u == "" || seen[low] {
+			return
+		}
+		seen[low] = true
+		urls = append(urls, u)
+	}
+	for _, src := range epgSources {
+		add(src.URL)
+	}
+	cfg := GetExtraSourcesConfig()
+	regionSet := make(map[string]bool)
+	for _, r := range EffectiveEPGRegions(cfg) {
+		regionSet[r] = true
+	}
+	for _, preset := range regionalEPGSources {
+		if regionSet[preset.Code] {
+			for _, f := range preset.Feeds {
+				add(f)
+			}
+		}
+	}
+	for _, cu := range cfg.CustomEPGURLs {
+		if IsValidExtraHTTPURL(cu) {
+			add(cu)
+		}
 	}
 	return urls
 }
@@ -265,10 +414,17 @@ func (s *EPGStore) EnsureLoaded(ctx context.Context, blocking bool) {
 		diskPath := filepath.Join(cacheDir, "guide.xml.gz")
 		if rawGZ, err := os.ReadFile(diskPath); err == nil && len(rawGZ) > 64 {
 			if progs := parseGZProgrammes(rawGZ); len(progs) > 0 {
+				var modUnix int64
+				if fi, stErr := os.Stat(diskPath); stErr == nil {
+					modUnix = fi.ModTime().UTC().Unix()
+				}
 				s.mu.Lock()
 				s.guideGZ = rawGZ
 				s.programmes = progs
 				s.expiresAt = time.Now().Add(2 * time.Hour)
+				if modUnix > 0 {
+					s.lastUpdated = modUnix
+				}
 				s.mu.Unlock()
 				hasData = true
 			}
@@ -530,6 +686,7 @@ func (s *EPGStore) Refresh(ctx context.Context) {
 	s.guideGZ = gzBytes
 	s.programmes = progMap
 	s.expiresAt = time.Now().Add(12 * time.Hour)
+	s.lastUpdated = time.Now().UTC().Unix()
 	cacheDir := s.cacheDir
 	s.mu.Unlock()
 
@@ -577,6 +734,47 @@ func parseGZProgrammes(rawGZ []byte) map[string][]EPGProgramme {
 		sort.Slice(out[k], func(i, j int) bool { return out[k][i].StartUnix < out[k][j].StartUnix })
 	}
 	return out
+}
+
+// RefreshEPG forces a synchronous reload of all active XMLTV EPG feeds and returns updated status.
+func RefreshEPG(ctx context.Context) EPGStatus {
+	defaultEPGStore.mu.Lock()
+	defaultEPGStore.refreshing = true
+	defaultEPGStore.mu.Unlock()
+	defer func() {
+		defaultEPGStore.mu.Lock()
+		defaultEPGStore.refreshing = false
+		defaultEPGStore.mu.Unlock()
+	}()
+	defaultEPGStore.Refresh(ctx)
+	return GetEPGStatus()
+}
+
+// GetEPGStatus returns counts, active region codes, custom XMLTV URLs, and refresh state.
+func GetEPGStatus() EPGStatus {
+	cfg := GetExtraSourcesConfig()
+	defaultEPGStore.mu.RLock()
+	chCount := len(defaultEPGStore.programmes)
+	totalProgs := 0
+	for _, list := range defaultEPGStore.programmes {
+		totalProgs += len(list)
+	}
+	lastUpd := defaultEPGStore.lastUpdated
+	refreshing := defaultEPGStore.refreshing
+	defaultEPGStore.mu.RUnlock()
+
+	customURLs := cfg.CustomEPGURLs
+	if customURLs == nil {
+		customURLs = []string{}
+	}
+	return EPGStatus{
+		ChannelsMatched: chCount,
+		TotalProgrammes: totalProgs,
+		ActiveRegions:   EffectiveEPGRegions(cfg),
+		CustomURLs:      customURLs,
+		LastUpdated:     lastUpd,
+		Refreshing:      refreshing,
+	}
 }
 
 // GetGuideGzip returns the prebuilt XMLTV guide.xml.gz bytes.
@@ -692,8 +890,14 @@ func GetChannelSchedule(ctx context.Context, channelID string, limit int) []EPGP
 	defaultEPGStore.mu.RLock()
 	list := defaultEPGStore.programmes[key]
 	if len(list) == 0 {
+		lowKey := strings.ToLower(key)
 		for k, v := range defaultEPGStore.programmes {
-			if strings.EqualFold(k, key) || strings.EqualFold(strings.TrimSuffix(strings.ToLower(k), ".tr"), strings.ToLower(key)) {
+			lk := strings.ToLower(k)
+			if lk == lowKey ||
+				strings.TrimSuffix(lk, ".tr") == lowKey ||
+				strings.TrimSuffix(lk, ".bg") == lowKey ||
+				strings.TrimSuffix(lk, ".az") == lowKey ||
+				strings.TrimSuffix(lk, ".cy") == lowKey {
 				list = v
 				break
 			}

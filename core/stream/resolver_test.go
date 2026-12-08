@@ -11,6 +11,9 @@ import (
 )
 
 func TestAniziumViaMultiResolver(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live provider test in -short mode")
+	}
 	cfg := config.Get()
 	cache := vfs.NewMemoryCache()
 	proxy := NewProxyHandler(cfg, cache)
@@ -56,6 +59,9 @@ func TestAniziumViaMultiResolver(t *testing.T) {
 }
 
 func TestRevivedProvidersViaMultiResolver(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live provider test in -short mode")
+	}
 	cfg := config.Get()
 	cache := vfs.NewMemoryCache()
 	proxy := NewProxyHandler(cfg, cache)

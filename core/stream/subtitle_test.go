@@ -30,6 +30,9 @@ func TestVTTToSRTConversion(t *testing.T) {
 }
 
 func TestResolveSubtitleEndpoint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping live provider test in -short mode")
+	}
 	cfg := config.Get()
 	cache := vfs.NewMemoryCache()
 	proxy := NewProxyHandler(cfg, cache)

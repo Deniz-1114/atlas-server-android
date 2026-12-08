@@ -1,16 +1,24 @@
 package app.atlas.server
 
+import app.atlas.server.data.AndroidBackupSettings
 import app.atlas.server.data.AtlasJson
 import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.attachAndroidSettingsToBackup
 import app.atlas.server.data.deriveSourceNameFromUrl
+import app.atlas.server.data.extractAndroidSettingsFromBackup
+import app.atlas.server.data.normalizeAutoRefreshHours
+import app.atlas.server.ui.components.generateQrMatrix
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
 import app.atlas.server.data.isValidHttpUrl
@@ -195,5 +203,70 @@ class ServerConfigTest {
 
         val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "freetv_bg" }
         assertTrue(bg != null && !bg.defaultEnabled)
+    }
+
+    @Test
+    fun qrMatrixGeneratesForEndpointUrlsAndRejectsBlank() {
+        val m = generateQrMatrix("http://192.168.1.42:8085/live.m3u")
+        assertTrue(m != null && m.size >= 21 && m.modules.size == m.size * m.size)
+        // Top-left finder pattern corner is always filled in a standard QR code
+        assertTrue(m!!.get(0, 0))
+        assertEquals(null, generateQrMatrix("   "))
+    }
+
+    @Test
+    fun tier2ScheduleEpgPrefsAndBackupRoundTrip() {
+        assertEquals(0, normalizeAutoRefreshHours(-1))
+        assertEquals(0, normalizeAutoRefreshHours(0))
+        assertEquals(6, normalizeAutoRefreshHours(4))
+        assertEquals(12, normalizeAutoRefreshHours(12))
+        assertEquals(24, normalizeAutoRefreshHours(48))
+
+        val epg = AtlasJson.decodeFromString(
+            EPGStatus.serializer(),
+            """{"channels_matched":48,"total_programmes":1200,"active_regions":["tr","bg"],"custom_urls":["https://example.com/e.xml.gz"],"last_updated":1765000000,"refreshing":false}"""
+        )
+        assertEquals(48, epg.channelsMatched)
+        assertEquals(listOf("tr", "bg"), epg.activeRegions)
+
+        val sched = AtlasJson.decodeFromString(
+            SchedulerStatus.serializer(),
+            """{"enabled":true,"interval_hours":12,"auto_health_check":true,"running":false,"next_run_at":1765043200}"""
+        )
+        assertTrue(sched.enabled && sched.autoHealthCheck)
+        assertEquals(12, sched.intervalHours)
+
+        val prefs = AtlasJson.decodeFromString(
+            ChannelPrefsSummary.serializer(),
+            """{"total_overrides":5,"hidden_count":2,"favorite_count":3,"renamed_count":1,"regrouped_count":1}"""
+        )
+        assertEquals(5, prefs.totalOverrides)
+        assertEquals(3, prefs.favoriteCount)
+
+        val settings = ServerSettings(
+            port = 9090,
+            authEnabled = true,
+            lanUsername = "admin",
+            lanPassword = "secret-password",
+            themeMode = "light",
+            colorPalette = "ocean"
+        )
+        val goStub = """{"version":1,"app":"atlas-server","exported_at":1765000000,"extra_sources":{}}"""
+
+        // Credentials stripped when includeCredentials = false
+        val strippedBundle = attachAndroidSettingsToBackup(goStub, settings.toBackupSettings(includeCredentials = false))
+        val extractedStripped = extractAndroidSettingsFromBackup(strippedBundle)
+        assertTrue(extractedStripped != null && !extractedStripped.credentialsIncluded)
+        assertEquals(9090, extractedStripped!!.port)
+        assertEquals("", extractedStripped.lanPassword)
+        assertFalse(extractedStripped.authEnabled)
+
+        // Credentials retained when includeCredentials = true
+        val fullBundle = attachAndroidSettingsToBackup(goStub, settings.toBackupSettings(includeCredentials = true))
+        val extractedFull: AndroidBackupSettings? = extractAndroidSettingsFromBackup(fullBundle)
+        assertTrue(extractedFull != null && extractedFull.credentialsIncluded)
+        assertEquals("admin", extractedFull!!.lanUsername)
+        assertEquals("secret-password", extractedFull.lanPassword)
+        assertTrue(extractedFull.authEnabled)
     }
 }

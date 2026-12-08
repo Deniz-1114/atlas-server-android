@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -54,9 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.atlas.server.R
+import app.atlas.server.data.AUTO_REFRESH_OPTIONS
 import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.EPGStatus
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.SourceMergeResult
 import app.atlas.server.data.StreamHealthSummary
@@ -65,6 +70,7 @@ import app.atlas.server.data.isValidHttpUrl
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
 import app.atlas.server.ui.components.MetricTile
+import app.atlas.server.ui.components.SelectableChip
 import app.atlas.server.ui.components.ServerCard
 import app.atlas.server.ui.components.SettingToggleRow
 import app.atlas.server.ui.components.SmallIconButton
@@ -75,6 +81,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.UUID
 
 private const val MAX_IMPORT_M3U_BYTES = 6 * 1024 * 1024
@@ -85,14 +93,24 @@ internal fun StreamsTabContent(
     settings: ServerSettings,
     catalogStats: CatalogStats?,
     healthSummary: StreamHealthSummary?,
+    epgStatus: EPGStatus?,
+    schedulerStatus: SchedulerStatus?,
+    prefsSummary: ChannelPrefsSummary?,
     reloading: Boolean,
+    refreshingEpg: Boolean,
     onRefreshCatalog: () -> Unit,
     onStartHealthCheck: () -> Unit,
+    onRefreshEpg: () -> Unit,
     onToggleIncludeNew: (Boolean) -> Unit,
     onToggleBuiltin: (String, Boolean) -> Unit,
     onAddCustomSource: (CustomM3USource) -> Unit,
     onToggleCustomSource: (String, Boolean) -> Unit,
     onRemoveCustomSource: (CustomM3USource) -> Unit,
+    onSelectAutoRefreshHours: (Int) -> Unit,
+    onToggleAutoHealthCheck: (Boolean) -> Unit,
+    onToggleEpgRegion: (String) -> Unit,
+    onAddCustomEpgUrl: (String) -> Unit,
+    onRemoveCustomEpgUrl: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -505,6 +523,255 @@ internal fun StreamsTabContent(
                 fontSize = 11.sp,
                 lineHeight = 16.sp
             )
+
+            if (prefsSummary != null && prefsSummary.totalOverrides > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                StatusBadge(
+                    label = stringResource(
+                        R.string.streams_prefs_summary,
+                        prefsSummary.favoriteCount,
+                        prefsSummary.hiddenCount,
+                        prefsSummary.renamedCount
+                    ),
+                    tint = colors.gold
+                )
+            }
+        }
+
+        // 4. Auto-Refresh Schedule
+        ServerCard {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.streams_schedule_title),
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.streams_schedule_subtitle),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AUTO_REFRESH_OPTIONS.forEach { hours ->
+                    val label = if (hours == 0) {
+                        stringResource(R.string.streams_schedule_off)
+                    } else {
+                        stringResource(R.string.streams_schedule_hours, hours)
+                    }
+                    SelectableChip(
+                        label = label,
+                        selected = settings.autoRefreshHours == hours,
+                        onClick = { onSelectAutoRefreshHours(hours) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.streams_schedule_auto_health),
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = settings.autoHealthCheck,
+                    enabled = settings.autoRefreshHours > 0 && !reloading,
+                    onCheckedChange = onToggleAutoHealthCheck,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.onAccent,
+                        checkedTrackColor = colors.accent
+                    )
+                )
+            }
+            val nextUnix = schedulerStatus?.nextRunAt ?: 0L
+            val schedNote = if (settings.autoRefreshHours <= 0) {
+                stringResource(R.string.streams_schedule_disabled)
+            } else if (nextUnix > 0L) {
+                val formatted = remember(nextUnix) {
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                        .format(Date(nextUnix * 1000L))
+                }
+                stringResource(R.string.streams_schedule_next, formatted)
+            } else {
+                ""
+            }
+            if (schedNote.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = schedNote,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // 5. Regional & Custom TV Guide (EPG) Sources
+        var epgUrlInput by remember { mutableStateOf("") }
+        val autoAz = "freetv_az" in settings.enabledBuiltinPlaylists || "iptv_org_az" in settings.enabledBuiltinPlaylists
+        val autoBg = "freetv_bg" in settings.enabledBuiltinPlaylists
+        val autoCy = "iptv_org_cy" in settings.enabledBuiltinPlaylists
+
+        ServerCard {
+            Text(
+                text = stringResource(R.string.streams_epg_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.streams_epg_subtitle),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusBadge(
+                    label = if ((epgStatus?.channelsMatched ?: 0) > 0) {
+                        stringResource(
+                            R.string.streams_epg_stats,
+                            epgStatus?.channelsMatched ?: 0,
+                            epgStatus?.totalProgrammes ?: 0
+                        )
+                    } else {
+                        stringResource(R.string.streams_epg_empty)
+                    },
+                    tint = if ((epgStatus?.channelsMatched ?: 0) > 0) colors.success else colors.textSecondary,
+                    dot = (epgStatus?.channelsMatched ?: 0) > 0
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusBadge(
+                    label = stringResource(R.string.streams_epg_tr_always),
+                    tint = colors.success
+                )
+                listOf(
+                    Triple("az", "AZ", autoAz),
+                    Triple("bg", "BG", autoBg),
+                    Triple("cy", "CY", autoCy)
+                ).forEach { (code, tag, isAuto) ->
+                    val manual = code in settings.enabledEpgRegions
+                    SelectableChip(
+                        label = if (isAuto) stringResource(R.string.streams_epg_region_auto, tag) else tag,
+                        selected = isAuto || manual,
+                        onClick = { onToggleEpgRegion(code) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = epgUrlInput,
+                onValueChange = { epgUrlInput = it.take(512) },
+                label = { Text(stringResource(R.string.streams_epg_url_label)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                ),
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(R.string.streams_epg_add),
+                    icon = Icons.Rounded.Add,
+                    variant = ButtonVariant.PRIMARY,
+                    enabled = !reloading && epgUrlInput.isNotBlank(),
+                    onClick = {
+                        val trimmed = epgUrlInput.trim()
+                        if (!isValidHttpUrl(trimmed)) {
+                            onNotify(context.getString(R.string.streams_url_invalid))
+                            return@ActionPillButton
+                        }
+                        if (settings.customEpgUrls.any { it.equals(trimmed, ignoreCase = true) }) {
+                            onNotify(context.getString(R.string.streams_epg_duplicate))
+                            return@ActionPillButton
+                        }
+                        epgUrlInput = ""
+                        onAddCustomEpgUrl(trimmed)
+                    }
+                )
+                ActionPillButton(
+                    text = stringResource(if (refreshingEpg) R.string.streams_epg_refreshing else R.string.streams_epg_refresh),
+                    icon = Icons.Rounded.Refresh,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !refreshingEpg && !reloading,
+                    onClick = onRefreshEpg
+                )
+                if (refreshingEpg) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.CenterVertically)
+                    )
+                }
+            }
+            if (settings.customEpgUrls.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                settings.customEpgUrls.forEachIndexed { idx, url ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.45f))
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = url,
+                            color = colors.textSecondary,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SmallIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.streams_remove_cd),
+                            tint = colors.error,
+                            enabled = !reloading,
+                            onClick = { onRemoveCustomEpgUrl(url) },
+                            size = 32.dp
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -132,5 +132,8 @@ dependencies {
     // Persistent server settings
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
+    // Pure-Java QR code matrix encoder for endpoint sharing (TV box -> phone)
+    implementation("com.google.zxing:core:3.5.3")
+
     testImplementation("junit:junit:4.13.2")
 }

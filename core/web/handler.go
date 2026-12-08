@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"anthology-dav/auth"
 	"anthology-dav/config"
@@ -144,6 +146,24 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveHealth(w, r)
 	case path == "/live/health/check" && r.Method == http.MethodPost:
 		h.handleLiveHealthCheck(w, r)
+	case path == "/live/prefs" && r.Method == http.MethodGet:
+		h.handleLivePrefsList(w, r)
+	case path == "/live/prefs/bulk" && r.Method == http.MethodPost:
+		h.handleLivePrefsBulk(w, r)
+	case strings.HasPrefix(path, "/live/prefs/") && (r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleLivePrefUpdate(w, r, strings.TrimPrefix(path, "/live/prefs/"))
+	case strings.HasPrefix(path, "/live/prefs/") && r.Method == http.MethodDelete:
+		h.handleLivePrefDelete(w, r, strings.TrimPrefix(path, "/live/prefs/"))
+	case path == "/live/epg/status" && r.Method == http.MethodGet:
+		h.handleLiveEPGStatus(w, r)
+	case path == "/live/epg/refresh" && r.Method == http.MethodPost:
+		h.handleLiveEPGRefresh(w, r)
+	case path == "/live/scheduler" && r.Method == http.MethodGet:
+		h.handleLiveSchedulerStatus(w, r)
+	case path == "/backup" && r.Method == http.MethodGet:
+		h.handleBackupExport(w, r)
+	case path == "/backup/restore" && r.Method == http.MethodPost:
+		h.handleBackupRestore(w, r)
 	case path == "/tmdb/home" && r.Method == http.MethodGet:
 		h.handleTMDBHome(w, r)
 	case path == "/tmdb/details" && r.Method == http.MethodGet:
@@ -610,7 +630,11 @@ func (h *Handler) clientBaseURL(r *http.Request) string {
 }
 
 func (h *Handler) handleLiveChannels(w http.ResponseWriter, r *http.Request) {
-	channels := live.GetChannels(r.Context())
+	includeHidden := r.URL.Query().Get("include_hidden") == "1" || strings.EqualFold(r.URL.Query().Get("include_hidden"), "true")
+	rawChannels := live.GetChannels(r.Context())
+	channels := live.ApplyChannelPrefs(rawChannels, includeHidden)
+	prefsSummary := live.GetChannelPrefsSummary()
+
 	groupOrder := make([]string, 0, 12)
 	groupCounts := make(map[string]int)
 	for _, ch := range channels {
@@ -628,10 +652,14 @@ func (h *Handler) handleLiveChannels(w http.ResponseWriter, r *http.Request) {
 		groups = append(groups, groupInfo{Name: g, Count: groupCounts[g]})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":   "ok",
-		"total":    len(channels),
-		"groups":   groups,
-		"channels": channels,
+		"status":         "ok",
+		"total":          len(channels),
+		"total_raw":      len(rawChannels),
+		"hidden_count":   prefsSummary.HiddenCount,
+		"favorite_count": prefsSummary.FavoriteCount,
+		"renamed_count":  prefsSummary.RenamedCount,
+		"groups":         groups,
+		"channels":       channels,
 	})
 }
 
@@ -652,10 +680,14 @@ func (h *Handler) handleLiveSources(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleLiveExtraSources(w http.ResponseWriter, r *http.Request) {
 	_ = live.GetChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"config":  live.GetExtraSourcesConfig(),
-		"stats":   live.GetCatalogStats(),
-		"presets": live.BuiltinExtraSources(),
+		"status":      "ok",
+		"config":      live.GetExtraSourcesConfig(),
+		"stats":       live.GetCatalogStats(),
+		"presets":     live.BuiltinExtraSources(),
+		"epg_regions": live.BuiltinEPGRegions(),
+		"epg_status":  live.GetEPGStatus(),
+		"scheduler":   live.GetSchedulerStatus(),
+		"prefs":       live.GetChannelPrefsSummary(),
 	})
 }
 
@@ -685,6 +717,13 @@ func (h *Handler) handleLiveExtraSourcesUpdate(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
+	for _, eu := range cfg.CustomEPGURLs {
+		if !live.IsValidExtraHTTPURL(eu) {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz http:// veya https:// EPG adresi"})
+			return
+		}
+	}
 	if err := live.SetExtraSourcesConfig(cfg); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -692,10 +731,14 @@ func (h *Handler) handleLiveExtraSourcesUpdate(w http.ResponseWriter, r *http.Re
 	}
 	_, stats := live.ReloadChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":  "ok",
-		"config":  live.GetExtraSourcesConfig(),
-		"stats":   stats,
-		"presets": live.BuiltinExtraSources(),
+		"status":      "ok",
+		"config":      live.GetExtraSourcesConfig(),
+		"stats":       stats,
+		"presets":     live.BuiltinExtraSources(),
+		"epg_regions": live.BuiltinEPGRegions(),
+		"epg_status":  live.GetEPGStatus(),
+		"scheduler":   live.GetSchedulerStatus(),
+		"prefs":       live.GetChannelPrefsSummary(),
 	})
 }
 
@@ -781,6 +824,162 @@ func (h *Handler) handleLiveHealthCheck(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func (h *Handler) handleLivePrefsList(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"summary": live.GetChannelPrefsSummary(),
+		"prefs":   live.GetChannelPrefs(),
+	})
+}
+
+func (h *Handler) handleLivePrefUpdate(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := url.PathUnescape(strings.TrimSpace(rawID))
+	if err != nil || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Eksik kanal kimliği"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
+	var pref live.ChannelPref
+	if err := json.NewDecoder(r.Body).Decode(&pref); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz kanal tercihi JSON verisi"})
+		return
+	}
+	saved, err := live.UpdateChannelPref(id, pref)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"id":      id,
+		"pref":    saved,
+		"summary": live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLivePrefDelete(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := url.PathUnescape(strings.TrimSpace(rawID))
+	if err != nil || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Eksik kanal kimliği"})
+		return
+	}
+	if err := live.DeleteChannelPref(id); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"summary": live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLivePrefsBulk(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
+	var payload struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz istek"})
+		return
+	}
+	act := strings.ToLower(strings.TrimSpace(payload.Action))
+	if act != "hide_geo" && act != "hide_dead" && act != "unhide_all" && act != "reset_all" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Desteklenmeyen toplu işlem"})
+		return
+	}
+	channels := live.GetChannels(r.Context())
+	affected, err := live.ApplyBulkChannelPrefAction(channels, act)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":   "ok",
+		"affected": affected,
+		"summary":  live.GetChannelPrefsSummary(),
+	})
+}
+
+func (h *Handler) handleLiveEPGStatus(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"epg":     live.GetEPGStatus(),
+		"regions": live.BuiltinEPGRegions(),
+	})
+}
+
+func (h *Handler) handleLiveEPGRefresh(w http.ResponseWriter, r *http.Request) {
+	st := live.RefreshEPG(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status": "ok",
+		"epg":    st,
+	})
+}
+
+func (h *Handler) handleLiveSchedulerStatus(w http.ResponseWriter, r *http.Request) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":    "ok",
+		"scheduler": live.GetSchedulerStatus(),
+	})
+}
+
+func (h *Handler) backupDataDir() string {
+	if h.cfg != nil && strings.TrimSpace(h.cfg.LibraryPath) != "" {
+		return filepath.Dir(h.cfg.LibraryPath)
+	}
+	return ""
+}
+
+func (h *Handler) handleBackupExport(w http.ResponseWriter, r *http.Request) {
+	bundle, err := live.ExportBackupBundle(h.backupDataDir())
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	if r.URL.Query().Get("download") == "1" {
+		fname := fmt.Sprintf("atlas-server-backup-%s.json", time.Now().UTC().Format("20060102"))
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fname))
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(bundle)
+}
+
+func (h *Handler) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 18*1024*1024)
+	var bundle live.ServerBackupBundle
+	if err := json.NewDecoder(r.Body).Decode(&bundle); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Geçersiz yedek JSON dosyası"})
+		return
+	}
+	summary, err := live.ImportBackupBundle(h.backupDataDir(), bundle)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	_, stats := live.ReloadChannels(r.Context())
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":    "ok",
+		"restored":  summary,
+		"config":    live.GetExtraSourcesConfig(),
+		"stats":     stats,
+		"presets":   live.BuiltinExtraSources(),
+		"scheduler": live.GetSchedulerStatus(),
+		"prefs":     live.GetChannelPrefsSummary(),
+	})
+}
+
 // HandleLiveM3U dynamically generates an IPTV M3U8 playlist (/live.m3u & /live.m3u8)
 // backed by Anthology's Live TV catalog, Kool.ws pools, and Sports platform resolvers.
 func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
@@ -807,12 +1006,16 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 	filterQuery := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	preferredSource := strings.TrimSpace(q.Get("source"))
 
-	channels := live.GetChannels(r.Context())
+	channels := live.GetVisibleChannels(r.Context())
 	var sb strings.Builder
 	sb.WriteString("#EXTM3U\n")
 
 	for _, ch := range channels {
-		if filterGroup != "" && !strings.Contains(strings.ToLower(ch.Group+" "+ch.CleanGroup), filterGroup) {
+		groupLabel := ch.CleanGroup
+		if ch.Favorite && ch.CustomGroup == "" {
+			groupLabel = live.FavoriteGroupLabel
+		}
+		if filterGroup != "" && !strings.Contains(strings.ToLower(ch.Group+" "+ch.CleanGroup+" "+groupLabel), filterGroup) {
 			continue
 		}
 		if filterQuery != "" && !strings.Contains(strings.ToLower(ch.Name+" "+ch.ID), filterQuery) {
@@ -824,7 +1027,7 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 			streamURL += "&source=" + url.QueryEscape(preferredSource)
 		}
 		sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
-			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, ch.Logo, ch.CleanGroup, cleanTitle, streamURL))
+			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, ch.Logo, groupLabel, cleanTitle, streamURL))
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -2964,6 +3167,87 @@ const material3HTML = `<!DOCTYPE html>
           </div>
         </div>
         <div id="esCustomList"></div>
+
+        <div class="atlas-src-section">Otomatik Yenileme Zamanlaması</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:10px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="esSchedChips">
+            <button class="m3-filter-chip" data-hours="0" onclick="setAutoRefreshHoursFromWeb(0)"><span>Kapalı</span></button>
+            <button class="m3-filter-chip" data-hours="6" onclick="setAutoRefreshHoursFromWeb(6)"><span>6 saat</span></button>
+            <button class="m3-filter-chip" data-hours="12" onclick="setAutoRefreshHoursFromWeb(12)"><span>12 saat</span></button>
+            <button class="m3-filter-chip" data-hours="24" onclick="setAutoRefreshHoursFromWeb(24)"><span>24 saat</span></button>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+            <div class="atlas-src-sub" style="white-space:normal;">Otomatik yenilemeden sonra akış sağlık taraması da çalıştır</div>
+            <label class="atlas-switch">
+              <input type="checkbox" id="esAutoHealthToggle" onchange="setAutoHealthCheckFromWeb(this.checked)">
+              <span class="atlas-slider"></span>
+            </label>
+          </div>
+          <div class="atlas-src-sub" id="esSchedInfo"></div>
+        </div>
+
+        <div class="atlas-src-section">EPG (TV Rehberi) Kaynakları</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span class="atlas-tag ok" id="esEpgStatusTag">EPG hazır</span>
+            <button class="m3-pill-btn m3-ripple-container" id="esEpgRefreshBtn" style="height:30px; padding:0 12px; font-size:11.5px;" onclick="refreshEpgFromWeb()">↻ EPG Yenile</button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="esEpgRegionsRow"></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <input type="url" id="esCustomEpgUrl" class="m3-text-field-input" style="flex:1; min-width:180px;" maxlength="512" placeholder="Özel XMLTV adresi (https://...xml.gz)">
+            <button class="m3-pill-btn primary" style="height:38px; padding:0 14px;" onclick="addCustomEpgUrlFromWeb()">+ Ekle</button>
+          </div>
+          <div id="esCustomEpgList"></div>
+        </div>
+
+        <div class="atlas-src-section">Kanal Filtreleme ve Temizlik</div>
+        <div class="atlas-src-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+          <div class="atlas-src-sub" id="esPrefsSummary" style="white-space:normal;">Kanal kartlarından ★ favori, ✏ yeniden adlandır veya 👁 gizle kullanabilirsiniz.</div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('hide_geo')">🌐 Geo-blocked Gizle</button>
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('hide_dead')">✕ Çevrimdışı Gizle</button>
+            <button class="m3-pill-btn" style="height:32px; padding:0 12px; font-size:11.5px;" onclick="runBulkChannelPref('unhide_all')">👁 Tümünü Göster</button>
+          </div>
+        </div>
+
+        <div class="atlas-src-section">Yedekle ve Geri Yükle</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <a class="m3-pill-btn m3-ripple-container" href="/api/backup?download=1" style="text-decoration:none;">⬇ Yedek İndir (.json)</a>
+          <label class="m3-pill-btn m3-ripple-container" style="cursor:pointer;">
+            <span>⬆ Yedek Yükle (.json)</span>
+            <input type="file" id="esBackupInput" accept=".json,application/json" style="display:none;" onchange="restoreBackupFromWeb(this)">
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: EDIT CHANNEL PREFERENCES -->
+  <div class="m3-scrim" id="editChannelModal" onclick="if(event.target===this) closeEditChannelModal()">
+    <div class="m3-dialog" style="max-width: 440px;">
+      <div class="m3-sheet-handle"></div>
+      <div class="m3-dialog-header">
+        <div class="m3-dialog-title">✏ Kanalı Düzenle</div>
+        <button class="m3-icon-btn" onclick="closeEditChannelModal()" title="Kapat">
+          <svg class="m3-icon" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </div>
+      <div class="m3-dialog-body" style="display:flex; flex-direction:column; gap:10px;">
+        <div class="atlas-src-sub" id="ecOrigInfo" style="white-space:normal;"></div>
+        <input type="text" id="ecCustomName" class="m3-text-field-input" maxlength="80" placeholder="Özel kanal adı (boş = varsayılan)">
+        <input type="text" id="ecCustomGroup" class="m3-text-field-input" maxlength="60" placeholder="Özel grup (boş = varsayılan)">
+        <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 2px;">
+          <span style="font-size:13px;">★ Favorilere ekle</span>
+          <label class="atlas-switch"><input type="checkbox" id="ecFav"><span class="atlas-slider"></span></label>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 2px;">
+          <span style="font-size:13px;">👁 Listeden (/live.m3u) gizle</span>
+          <label class="atlas-switch"><input type="checkbox" id="ecHidden"><span class="atlas-slider"></span></label>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px;">
+          <button class="m3-pill-btn" onclick="resetEditingChannelPref()">Sıfırla</button>
+          <button class="m3-pill-btn primary" onclick="saveEditingChannelPref()">Kaydet</button>
+        </div>
       </div>
     </div>
   </div>
@@ -3855,8 +4139,11 @@ const material3HTML = `<!DOCTYPE html>
     let liveChannels = [];
     let liveGroups = [];
     let activeLiveGroup = 'all';
+    let showHiddenLive = false;
+    let livePrefsMeta = { hidden_count: 0, favorite_count: 0, renamed_count: 0 };
+    let editingChannelId = '';
     let liveHlsInstance = null;
-    let extraSourcesState = { config: null, stats: null, presets: [] };
+    let extraSourcesState = { config: null, stats: null, presets: [], epg_regions: [], epg_status: null, scheduler: null, prefs: null };
     let extraSourcesBusy = false;
     let liveHealthSummary = null;
     let liveChannelHealth = {};
@@ -3879,11 +4166,16 @@ const material3HTML = `<!DOCTYPE html>
       }
       grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:48px; color:var(--md-sys-color-on-surface-variant);">⏳ Canlı TV kanalları yükleniyor...</div>';
       try {
-        const res = await fetch('/api/live/channels', { headers: authHeaders() });
+        const res = await fetch('/api/live/channels' + (showHiddenLive ? '?include_hidden=1' : ''), { headers: authHeaders() });
         const data = await res.json();
         liveChannels = (data && data.channels) ? data.channels : [];
         liveGroups = (data && data.groups) ? data.groups : [];
-        if (activeLiveGroup !== 'all' && !liveGroups.some(g => g.name === activeLiveGroup)) {
+        livePrefsMeta = {
+          hidden_count: (data && data.hidden_count) || 0,
+          favorite_count: (data && data.favorite_count) || 0,
+          renamed_count: (data && data.renamed_count) || 0
+        };
+        if (activeLiveGroup !== 'all' && activeLiveGroup !== '__fav__' && !liveGroups.some(g => g.name === activeLiveGroup)) {
           activeLiveGroup = 'all';
         }
         renderLiveGroupChips();
@@ -3905,7 +4197,11 @@ const material3HTML = `<!DOCTYPE html>
           extraSourcesState = {
             config: esData.config || null,
             stats: esData.stats || null,
-            presets: esData.presets || []
+            presets: esData.presets || [],
+            epg_regions: esData.epg_regions || [],
+            epg_status: esData.epg_status || null,
+            scheduler: esData.scheduler || null,
+            prefs: esData.prefs || null
           };
         }
         if (hRes.ok) {
@@ -3999,9 +4295,13 @@ const material3HTML = `<!DOCTYPE html>
         if (res.ok) {
           const data = await res.json();
           extraSourcesState = {
-            config: data.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [] },
+            config: data.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [], enabled_epg_regions: [], custom_epg_urls: [], auto_refresh_hours: 12, auto_health_check: false },
             stats: data.stats || null,
-            presets: data.presets || []
+            presets: data.presets || [],
+            epg_regions: data.epg_regions || [],
+            epg_status: data.epg_status || null,
+            scheduler: data.scheduler || null,
+            prefs: data.prefs || null
           };
           renderExtraSourcesModal();
           renderLiveSummaryBar();
@@ -4096,6 +4396,77 @@ const material3HTML = `<!DOCTYPE html>
           '</div>';
         }).join('');
       }
+
+      // Auto-refresh schedule controls
+      const curHours = Number(cfg.auto_refresh_hours || 0);
+      document.querySelectorAll('#esSchedChips button').forEach(btn => {
+        btn.classList.toggle('active', Number(btn.dataset.hours) === curHours);
+        btn.disabled = extraSourcesBusy;
+      });
+      const ahEl = document.getElementById('esAutoHealthToggle');
+      if (ahEl) {
+        ahEl.checked = !!cfg.auto_health_check;
+        ahEl.disabled = extraSourcesBusy || curHours === 0;
+      }
+      const schedInfo = document.getElementById('esSchedInfo');
+      const sc = extraSourcesState.scheduler;
+      if (schedInfo) {
+        if (curHours === 0) {
+          schedInfo.textContent = 'Otomatik yenileme kapalı.';
+        } else if (sc && sc.next_run_at > 0) {
+          schedInfo.textContent = 'Sonraki yenileme: ' + new Date(sc.next_run_at * 1000).toLocaleString();
+        } else {
+          schedInfo.textContent = 'Her ' + curHours + ' saatte bir listeler ve EPG otomatik güncellenir.';
+        }
+      }
+
+      // Regional EPG (TR + AZ/BG/CY + custom XMLTV URLs)
+      const epgSt = extraSourcesState.epg_status;
+      const epgTag = document.getElementById('esEpgStatusTag');
+      if (epgTag) {
+        if (epgSt && epgSt.channels_matched > 0) {
+          epgTag.textContent = '✓ ' + epgSt.channels_matched + ' kanal • ' + (epgSt.total_programmes || 0) + ' program';
+        } else {
+          epgTag.textContent = 'EPG henüz yüklenmedi';
+        }
+      }
+      const manualRegions = new Set(cfg.enabled_epg_regions || []);
+      const autoRegions = new Set();
+      if (enabledSet.has('freetv_az') || enabledSet.has('iptv_org_az')) autoRegions.add('az');
+      if (enabledSet.has('freetv_bg')) autoRegions.add('bg');
+      if (enabledSet.has('iptv_org_cy')) autoRegions.add('cy');
+      const regRow = document.getElementById('esEpgRegionsRow');
+      if (regRow) {
+        let rHtml = '<span class="atlas-tag ok">TR (Her zaman açık)</span>';
+        const regionDefs = [
+          { code: 'az', label: 'AZ · Azerbaycan' },
+          { code: 'bg', label: 'BG · Bulgaristan' },
+          { code: 'cy', label: 'CY · Kıbrıs' }
+        ];
+        regionDefs.forEach(rd => {
+          const isAuto = autoRegions.has(rd.code);
+          const isOn = isAuto || manualRegions.has(rd.code);
+          rHtml += '<button class="m3-filter-chip ' + (isOn ? 'active' : '') + '" ' + (extraSourcesBusy ? 'disabled ' : '') + 'data-reg="' + rd.code + '" onclick="toggleEpgRegionFromWeb(this.dataset.reg)"><span>' + escapeHtml(rd.label) + (isAuto ? ' (Oto)' : '') + '</span></button>';
+        });
+        regRow.innerHTML = rHtml;
+      }
+      const cEpgEl = document.getElementById('esCustomEpgList');
+      const cEpgUrls = cfg.custom_epg_urls || [];
+      if (cEpgEl) {
+        cEpgEl.innerHTML = cEpgUrls.map((u, idx) =>
+          '<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0;">' +
+            '<span class="atlas-src-sub" style="font-family:monospace; flex:1;" title="' + escapeHtml(u) + '">📺 ' + escapeHtml(u) + '</span>' +
+            '<button class="m3-card-btn danger" style="padding:4px 7px; min-width:auto;" ' + (extraSourcesBusy ? 'disabled ' : '') + 'onclick="removeCustomEpgUrlFromWeb(' + idx + ')">✕</button>' +
+          '</div>'
+        ).join('');
+      }
+
+      // Channel prefs summary
+      const pf = extraSourcesState.prefs || livePrefsMeta;
+      const pfEl = document.getElementById('esPrefsSummary');
+      if (pfEl) {
+        pfEl.textContent = '★ ' + (pf.favorite_count || 0) + ' favori • 👁 ' + (pf.hidden_count || 0) + ' gizli • ✏ ' + (pf.renamed_count || 0) + ' yeniden adlandırılmış';
+      }
     }
 
     async function saveExtraSourcesConfig(nextCfg, toastMsg) {
@@ -4115,7 +4486,11 @@ const material3HTML = `<!DOCTYPE html>
         extraSourcesState = {
           config: data.config || nextCfg,
           stats: data.stats || extraSourcesState.stats,
-          presets: data.presets || extraSourcesState.presets
+          presets: data.presets || extraSourcesState.presets,
+          epg_regions: data.epg_regions || extraSourcesState.epg_regions,
+          epg_status: data.epg_status || extraSourcesState.epg_status,
+          scheduler: data.scheduler || extraSourcesState.scheduler,
+          prefs: data.prefs || extraSourcesState.prefs
         };
         if (toastMsg) showToast(toastMsg);
         await loadLiveChannels(true);
@@ -4129,12 +4504,219 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     function cloneExtraCfg() {
-      const c = extraSourcesState.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [] };
+      const c = extraSourcesState.config || { include_new_channels: true, enabled_builtins: [], custom_sources: [], enabled_epg_regions: [], custom_epg_urls: [], auto_refresh_hours: 12, auto_health_check: false };
       return {
         include_new_channels: !!c.include_new_channels,
         enabled_builtins: (c.enabled_builtins || []).slice(),
-        custom_sources: (c.custom_sources || []).map(x => Object.assign({}, x))
+        custom_sources: (c.custom_sources || []).map(x => Object.assign({}, x)),
+        enabled_epg_regions: (c.enabled_epg_regions || []).slice(),
+        custom_epg_urls: (c.custom_epg_urls || []).slice(),
+        auto_refresh_hours: Number(c.auto_refresh_hours || 0),
+        auto_health_check: !!c.auto_health_check
       };
+    }
+
+    function setAutoRefreshHoursFromWeb(hours) {
+      const cfg = cloneExtraCfg();
+      cfg.auto_refresh_hours = hours;
+      saveExtraSourcesConfig(cfg, hours > 0 ? ('Otomatik yenileme: ' + hours + ' saat') : 'Otomatik yenileme kapatıldı');
+    }
+
+    function setAutoHealthCheckFromWeb(checked) {
+      const cfg = cloneExtraCfg();
+      cfg.auto_health_check = !!checked;
+      saveExtraSourcesConfig(cfg);
+    }
+
+    function toggleEpgRegionFromWeb(code) {
+      const cfg = cloneExtraCfg();
+      const set = new Set(cfg.enabled_epg_regions || []);
+      if (set.has(code)) set.delete(code);
+      else set.add(code);
+      cfg.enabled_epg_regions = Array.from(set);
+      saveExtraSourcesConfig(cfg, 'EPG bölgesi güncellendi: ' + code.toUpperCase());
+    }
+
+    function addCustomEpgUrlFromWeb() {
+      const el = document.getElementById('esCustomEpgUrl');
+      const raw = (el.value || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(raw)) {
+        showToast('Geçerli bir http:// veya https:// XMLTV adresi girin', '⚠');
+        return;
+      }
+      const cfg = cloneExtraCfg();
+      if (cfg.custom_epg_urls.some(u => u.toLowerCase() === raw.toLowerCase())) {
+        showToast('Bu EPG adresi zaten ekli', '⚠');
+        return;
+      }
+      cfg.custom_epg_urls.push(raw);
+      el.value = '';
+      saveExtraSourcesConfig(cfg, 'Özel EPG kaynağı eklendi');
+    }
+
+    function removeCustomEpgUrlFromWeb(idx) {
+      const cfg = cloneExtraCfg();
+      cfg.custom_epg_urls.splice(idx, 1);
+      saveExtraSourcesConfig(cfg, 'EPG kaynağı kaldırıldı');
+    }
+
+    async function refreshEpgFromWeb() {
+      const btn = document.getElementById('esEpgRefreshBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Güncelleniyor...'; }
+      try {
+        const res = await fetch('/api/live/epg/refresh', { method: 'POST', headers: authHeaders() });
+        const data = await res.json();
+        if (res.ok && data.epg) {
+          extraSourcesState.epg_status = data.epg;
+          renderExtraSourcesModal();
+          showToast('EPG güncellendi: ' + data.epg.channels_matched + ' kanal');
+        }
+      } catch (e) {
+        showToast('EPG güncellenemedi', '⚠');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '↻ EPG Yenile'; }
+      }
+    }
+
+    async function runBulkChannelPref(action) {
+      try {
+        const res = await fetch('/api/live/prefs/bulk', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({ action: action })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          extraSourcesState.prefs = data.summary || extraSourcesState.prefs;
+          showToast((data.affected || 0) + ' kanal güncellendi');
+          await loadLiveChannels(true);
+          renderExtraSourcesModal();
+        }
+      } catch (e) {
+        showToast('Toplu işlem başarısız', '⚠');
+      }
+    }
+
+    async function restoreBackupFromWeb(input) {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      const text = await file.text();
+      extraSourcesBusy = true;
+      renderExtraSourcesModal();
+      try {
+        const res = await fetch('/api/backup/restore', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: text
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || 'Geri yükleme başarısız', '⚠');
+          return;
+        }
+        extraSourcesState.config = data.config || extraSourcesState.config;
+        extraSourcesState.stats = data.stats || extraSourcesState.stats;
+        extraSourcesState.scheduler = data.scheduler || extraSourcesState.scheduler;
+        extraSourcesState.prefs = data.prefs || extraSourcesState.prefs;
+        showToast('Yedek başarıyla geri yüklendi');
+        await loadLiveChannels(true);
+        await loadLibrary();
+      } catch (e) {
+        showToast('Yedek dosyası okunamadı', '⚠');
+      } finally {
+        extraSourcesBusy = false;
+        renderExtraSourcesModal();
+      }
+    }
+
+    async function toggleShowHiddenLive() {
+      showHiddenLive = !showHiddenLive;
+      await loadLiveChannels(true);
+    }
+
+    async function quickToggleChannelPref(channelId, field) {
+      const ch = liveChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      const pref = {
+        hidden: field === 'hidden' ? !ch.hidden : !!ch.hidden,
+        favorite: field === 'favorite' ? !ch.favorite : !!ch.favorite,
+        custom_name: ch.custom_name || '',
+        custom_group: ch.custom_group || ''
+      };
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(channelId), {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify(pref)
+        });
+        if (res.ok) {
+          await loadLiveChannels(true);
+          showToast(field === 'favorite' ? (pref.favorite ? 'Favorilere eklendi ★' : 'Favorilerden çıkarıldı') : (pref.hidden ? 'Kanal gizlendi' : 'Kanal görünür yapıldı'));
+        }
+      } catch (e) {
+        showToast('Tercih kaydedilemedi', '⚠');
+      }
+    }
+
+    function openEditChannelModal(channelId) {
+      const ch = liveChannels.find(c => c.id === channelId);
+      if (!ch) return;
+      editingChannelId = channelId;
+      const origName = ch.original_name || ch.name;
+      const origGroup = ch.original_group || ch.clean_group;
+      document.getElementById('ecOrigInfo').textContent = 'Orijinal: ' + origName + ' (' + origGroup + ') • ID: ' + ch.id;
+      document.getElementById('ecCustomName').value = ch.custom_name || '';
+      document.getElementById('ecCustomGroup').value = ch.custom_group || '';
+      document.getElementById('ecFav').checked = !!ch.favorite;
+      document.getElementById('ecHidden').checked = !!ch.hidden;
+      document.getElementById('editChannelModal').classList.add('open');
+    }
+
+    function closeEditChannelModal() {
+      document.getElementById('editChannelModal').classList.remove('open');
+      editingChannelId = '';
+    }
+
+    async function saveEditingChannelPref() {
+      if (!editingChannelId) return;
+      const pref = {
+        custom_name: (document.getElementById('ecCustomName').value || '').trim(),
+        custom_group: (document.getElementById('ecCustomGroup').value || '').trim(),
+        favorite: !!document.getElementById('ecFav').checked,
+        hidden: !!document.getElementById('ecHidden').checked
+      };
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(editingChannelId), {
+          method: 'PUT',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify(pref)
+        });
+        if (res.ok) {
+          closeEditChannelModal();
+          await loadLiveChannels(true);
+          showToast('Kanal güncellendi');
+        }
+      } catch (e) {
+        showToast('Kaydedilemedi', '⚠');
+      }
+    }
+
+    async function resetEditingChannelPref() {
+      if (!editingChannelId) return;
+      try {
+        const res = await fetch('/api/live/prefs/' + encodeURIComponent(editingChannelId), {
+          method: 'DELETE',
+          headers: authHeaders()
+        });
+        if (res.ok) {
+          closeEditChannelModal();
+          await loadLiveChannels(true);
+          showToast('Kanal varsayılana sıfırlandı');
+        }
+      } catch (e) {
+        showToast('Sıfırlanamadı', '⚠');
+      }
     }
 
     function toggleIncludeNewExtra(checked) {
@@ -4289,6 +4871,15 @@ const material3HTML = `<!DOCTYPE html>
       let html = '<button class="m3-filter-chip ' + (activeLiveGroup === 'all' ? 'active ' : '') + 'm3-ripple-container" data-group="all" onclick="filterLiveGroup(this.dataset.group, this)">' +
         '<svg class="m3-icon m3-chip-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>' +
         '<span>Tümü (' + liveChannels.length + ')</span></button>';
+      if (livePrefsMeta.favorite_count > 0 || activeLiveGroup === '__fav__') {
+        const favCount = liveChannels.filter(c => c.favorite).length;
+        html += '<button class="m3-filter-chip ' + (activeLiveGroup === '__fav__' ? 'active ' : '') + 'm3-ripple-container" data-group="__fav__" onclick="filterLiveGroup(this.dataset.group, this)">' +
+          '<span>★ Favoriler (' + favCount + ')</span></button>';
+      }
+      if (livePrefsMeta.hidden_count > 0 || showHiddenLive) {
+        html += '<button class="m3-filter-chip ' + (showHiddenLive ? 'active ' : '') + 'm3-ripple-container" onclick="toggleShowHiddenLive()">' +
+          '<span>👁 Gizliler (' + livePrefsMeta.hidden_count + ')</span></button>';
+      }
       liveGroups.forEach(g => {
         const isActive = activeLiveGroup === g.name;
         html += '<button class="m3-filter-chip ' + (isActive ? 'active ' : '') + 'm3-ripple-container" data-group="' + escapeHtml(g.name) + '" onclick="filterLiveGroup(this.dataset.group, this)">' +
@@ -4445,8 +5036,9 @@ const material3HTML = `<!DOCTYPE html>
       const q = (document.getElementById('liveSearchInput')?.value || '').trim().toLowerCase();
 
       const filtered = liveChannels.filter(ch => {
-        if (activeLiveGroup !== 'all' && ch.clean_group !== activeLiveGroup) return false;
-        if (q && !(ch.name.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q) || ch.clean_group.toLowerCase().includes(q))) return false;
+        if (activeLiveGroup === '__fav__' && !ch.favorite) return false;
+        if (activeLiveGroup !== 'all' && activeLiveGroup !== '__fav__' && ch.clean_group !== activeLiveGroup) return false;
+        if (q && !(ch.name.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q) || ch.clean_group.toLowerCase().includes(q) || (ch.original_name && ch.original_name.toLowerCase().includes(q)))) return false;
         return true;
       });
 
@@ -4472,12 +5064,17 @@ const material3HTML = `<!DOCTYPE html>
         } else if (hInfo && hInfo.status === 'dead') {
           healthDot = '<span class="atlas-health-dot dead" title="Çevrimdışı"></span>';
         }
-        return '<div class="m3-live-card">' +
+        return '<div class="m3-live-card" style="' + (ch.hidden ? 'opacity:0.52; border-style:dashed;' : '') + '">' +
           '<div class="m3-live-head">' +
             '<img class="m3-live-logo" src="' + escapeHtml(ch.logo || '') + '" loading="lazy" alt="' + escapeHtml(ch.name) + '" onerror="this.style.visibility=\'hidden\'">' +
             '<div class="m3-live-meta">' +
-              '<div class="m3-live-name" style="display:flex; align-items:center; gap:6px;" title="' + escapeHtml(ch.name) + '">' + healthDot + '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(ch.name) + '</span></div>' +
-              '<div class="m3-live-group">' + escapeHtml(ch.clean_group) + escapeHtml(extra) + '</div>' +
+              '<div class="m3-live-name" style="display:flex; align-items:center; gap:6px;" title="' + escapeHtml(ch.name) + '">' + healthDot + (ch.favorite ? '<span style="color:var(--atlas-gold);">★</span>' : '') + '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escapeHtml(ch.name) + '</span></div>' +
+              '<div class="m3-live-group">' + escapeHtml(ch.clean_group) + escapeHtml(extra) + (ch.hidden ? ' • Gizli' : '') + '</div>' +
+            '</div>' +
+            '<div style="display:flex; gap:2px; flex-shrink:0;">' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:13px; color:' + (ch.favorite ? 'var(--atlas-gold)' : 'var(--md-sys-color-on-surface-variant)') + ';" data-id="' + escapeHtml(ch.id) + '" onclick="quickToggleChannelPref(this.dataset.id, \'favorite\')" title="Favori">' + (ch.favorite ? '★' : '☆') + '</button>' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:12px;" data-id="' + escapeHtml(ch.id) + '" onclick="openEditChannelModal(this.dataset.id)" title="Düzenle / Yeniden adlandır">✏</button>' +
+              '<button class="m3-icon-btn" style="width:28px; height:28px; font-size:12px;" data-id="' + escapeHtml(ch.id) + '" onclick="quickToggleChannelPref(this.dataset.id, \'hidden\')" title="' + (ch.hidden ? 'Görünür yap' : 'Gizle') + '">' + (ch.hidden ? '👁‍🗨' : '👁') + '</button>' +
             '</div>' +
           '</div>' +
           '<div class="m3-live-actions">' +

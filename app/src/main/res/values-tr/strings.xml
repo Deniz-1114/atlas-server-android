@@ -157,6 +157,48 @@
     <string name="settings_battery_optimized">Optimize — arka planda çalışmaya izin vermek için dokunun</string>
     <string name="settings_battery_open">Ayarları Aç</string>
 
+    <!-- QR Code dialog -->
+    <string name="action_show_qr">QR Kodu Göster</string>
+    <string name="action_close">Kapat</string>
+    <string name="qr_hint">Aynı ağdaki telefon, tablet veya IPTV oynatıcıdan bu QR kodu okutun.</string>
+    <string name="qr_error">QR kodu oluşturulamadı.</string>
+
+    <!-- Streams: Auto-Refresh Schedule, EPG & Channel Prefs -->
+    <string name="streams_schedule_title">Otomatik Yenileme Zamanlaması</string>
+    <string name="streams_schedule_subtitle">Sunucu çalışırken ek M3U listelerini ve XMLTV EPG rehberlerini otomatik olarak günceller.</string>
+    <string name="streams_schedule_off">Kapalı</string>
+    <string name="streams_schedule_hours">%1$d sa</string>
+    <string name="streams_schedule_auto_health">Yenilemeden sonra akış sağlık taraması çalıştır</string>
+    <string name="streams_schedule_next">Sonraki yenileme: %1$s</string>
+    <string name="streams_schedule_disabled">Otomatik yenileme kapalı.</string>
+    <string name="streams_epg_title">TV Rehberi (EPG) Kaynakları</string>
+    <string name="streams_epg_subtitle">Türkiye EPG her zaman açıktır. Bölgesel rehberler ilgili listeler açıldığında otomatik etkinleşir veya aşağıdan zorlanabilir.</string>
+    <string name="streams_epg_tr_always">TR · Her zaman açık</string>
+    <string name="streams_epg_region_auto">%1$s (Oto)</string>
+    <string name="streams_epg_refresh">EPG Yenile</string>
+    <string name="streams_epg_refreshing">EPG yenileniyor…</string>
+    <string name="streams_epg_refreshed">EPG güncellendi: %1$d kanal (%2$d program).</string>
+    <string name="streams_epg_stats">%1$d kanal • %2$d program</string>
+    <string name="streams_epg_empty">EPG henüz yüklenmedi</string>
+    <string name="streams_epg_url_label">Özel XMLTV adresi (https://…xml.gz)</string>
+    <string name="streams_epg_add">EPG Ekle</string>
+    <string name="streams_epg_added">Özel EPG kaynağı eklendi.</string>
+    <string name="streams_epg_removed">Özel EPG kaynağı kaldırıldı.</string>
+    <string name="streams_epg_duplicate">Bu EPG adresi zaten ekli.</string>
+    <string name="streams_prefs_summary">★ %1$d favori • %2$d gizli • %3$d yeniden adlandırılmış (Web arayüzünden yönetilir)</string>
+
+    <!-- Settings: Backup & Restore -->
+    <string name="settings_backup_title">Yedekle ve Geri Yükle</string>
+    <string name="settings_backup_subtitle">Sunucu ayarlarını, özel M3U listelerini, yerel .m3u dosyalarını, kanal favori/gizleme tercihlerini, EPG kaynaklarını ve library.json dosyasını dışa veya içe aktarın.</string>
+    <string name="settings_backup_include_creds">Basic Auth kullanıcı adı ve şifresini dahil et</string>
+    <string name="settings_backup_include_creds_warn">JSON yedek dosyasında düz metin olarak saklanır. Dosyayı gizli tutun.</string>
+    <string name="settings_backup_export">Yedeği Dışa Aktar</string>
+    <string name="settings_backup_restore">Yedeği Geri Yükle</string>
+    <string name="settings_backup_working">İşleniyor…</string>
+    <string name="settings_backup_exported">Yedek başarıyla dışa aktarıldı.</string>
+    <string name="settings_backup_restored">Geri yüklendi: %1$d hazır liste, %2$d özel liste, %3$d yerel dosya, %4$d kanal tercihi.</string>
+    <string name="settings_backup_failed">Yedekleme işlemi başarısız: %1$s</string>
+
     <!-- Settings: Appearance & About -->
     <string name="settings_appearance_title">Görünüm ve Bilgi</string>
     <string name="settings_theme_label">Tema</string>

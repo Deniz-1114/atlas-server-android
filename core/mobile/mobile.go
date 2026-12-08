@@ -304,3 +304,84 @@ func GetStreamHealthSummary() string {
 	}
 	return string(raw)
 }
+
+// RefreshEPG forces a reload of active XMLTV EPG feeds (TR + matched/enabled AZ/BG/CY + custom URLs) and returns JSON status.
+func RefreshEPG(dataDir string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+		live.SetEPGCacheDir(dataDir + "/epg")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	st := live.RefreshEPG(ctx)
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetEPGStatus returns the current XMLTV EPG status encoded as JSON.
+func GetEPGStatus() string {
+	st := live.GetEPGStatus()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetSchedulerStatus returns the background auto-refresh scheduler status encoded as JSON.
+func GetSchedulerStatus() string {
+	st := live.GetSchedulerStatus()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// GetChannelPrefsSummary returns counts of hidden, favorite, renamed, and regrouped channels as JSON.
+func GetChannelPrefsSummary(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	st := live.GetChannelPrefsSummary()
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ExportBackupJSON exports persistent server state (extra_sources, channel_prefs, local .m3u files, library, watchlist) as JSON.
+func ExportBackupJSON(dataDir string) (string, error) {
+	bundle, err := live.ExportBackupBundle(dataDir)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// ImportBackupJSON validates and restores a ServerBackupBundle JSON string into dataDir and returns a summary JSON string.
+func ImportBackupJSON(dataDir, bundleJSON string) (string, error) {
+	ensureLogHook()
+	var bundle live.ServerBackupBundle
+	if err := json.Unmarshal([]byte(bundleJSON), &bundle); err != nil {
+		return "", err
+	}
+	summary, err := live.ImportBackupBundle(dataDir, bundle)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(summary)
+	if err != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}

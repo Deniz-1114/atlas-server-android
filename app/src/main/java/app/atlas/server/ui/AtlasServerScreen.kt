@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
@@ -64,6 +68,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -118,14 +123,19 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.BuildConfig
 import app.atlas.server.R
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.attachAndroidSettingsToBackup
+import app.atlas.server.data.extractAndroidSettingsFromBackup
 import app.atlas.server.data.formatUptime
 import app.atlas.server.data.generateSecurePassword
 import app.atlas.server.data.isValidLanCredentials
@@ -134,6 +144,7 @@ import app.atlas.server.service.AtlasServerService
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
 import app.atlas.server.ui.components.CompactTabButton
+import app.atlas.server.ui.components.QrCodeDialog
 import app.atlas.server.ui.components.SelectableChip
 import app.atlas.server.ui.components.ServerCard
 import app.atlas.server.ui.components.SettingToggleRow
@@ -148,6 +159,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class ServerTab {
     STATUS,
@@ -197,7 +211,109 @@ fun AtlasServerScreen() {
     var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     var catalogStats by remember { mutableStateOf<CatalogStats?>(null) }
     var streamHealth by remember { mutableStateOf<StreamHealthSummary?>(null) }
+    var epgStatus by remember { mutableStateOf<EPGStatus?>(null) }
+    var schedulerStatus by remember { mutableStateOf<SchedulerStatus?>(null) }
+    var prefsSummary by remember { mutableStateOf<ChannelPrefsSummary?>(null) }
     var reloadingStreams by remember { mutableStateOf(false) }
+    var refreshingEpg by remember { mutableStateOf(false) }
+    var qrTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var backupBusy by remember { mutableStateOf(false) }
+    var includeCredsInBackup by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            try {
+                val currentSettings = app.settings.settingsFlow.first()
+                withContext(Dispatchers.IO) {
+                    AtlasServerService.syncExtraSources(context, currentSettings.toExtraSourcesConfig())
+                    val goJson = AtlasServerService.exportBackupJson(context)
+                    val merged = attachAndroidSettingsToBackup(
+                        goBundleJson = goJson,
+                        androidSettings = currentSettings.toBackupSettings(includeCredsInBackup)
+                    )
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(merged.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open output stream")
+                }
+                showMessage(context.getString(R.string.settings_backup_exported))
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_backup_failed, e.message ?: "error"))
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupBusy = true
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 18 * 1024 * 1024) error("Backup file exceeds 18 MB limit")
+                            out.write(buf, 0, n)
+                        }
+                        out.toString("UTF-8")
+                    } ?: error("Unable to read backup file")
+                }
+                val summary = withContext(Dispatchers.IO) {
+                    AtlasServerService.importBackupJson(context, raw)
+                }
+                val androidCfg = extractAndroidSettingsFromBackup(raw)
+                if (androidCfg != null) {
+                    app.settings.applyAndroidBackupSettings(androidCfg)
+                }
+                val restoredExtra = withContext(Dispatchers.IO) {
+                    AtlasServerService.getExtraSourcesConfig(context)
+                }
+                if (restoredExtra != null) {
+                    app.settings.replaceExtraSourcesConfig(restoredExtra)
+                }
+                val reloaded = withContext(Dispatchers.IO) {
+                    AtlasServerService.reloadLiveCatalog(context)
+                }
+                if (reloaded != null) {
+                    catalogStats = reloaded
+                }
+                prefsSummary = withContext(Dispatchers.IO) {
+                    AtlasServerService.getChannelPrefsSummary(context)
+                }
+                schedulerStatus = withContext(Dispatchers.IO) {
+                    AtlasServerService.getSchedulerStatus()
+                }
+                if (androidCfg != null && status.isRunning) {
+                    AtlasServerService.restart(context)
+                }
+                showMessage(
+                    context.getString(
+                        R.string.settings_backup_restored,
+                        summary.builtinsEnabled,
+                        summary.customSources,
+                        summary.m3uFilesRestored,
+                        summary.channelPrefsCount
+                    )
+                )
+            } catch (e: Exception) {
+                showMessage(context.getString(R.string.settings_backup_failed, e.message ?: "error"))
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
 
     fun showMessage(message: String) {
         scope.launch {
@@ -317,6 +433,15 @@ fun AtlasServerScreen() {
         }
         streamHealth = withContext(Dispatchers.IO) {
             AtlasServerService.getStreamHealthSummary()
+        }
+        epgStatus = withContext(Dispatchers.IO) {
+            AtlasServerService.getEpgStatus()
+        }
+        schedulerStatus = withContext(Dispatchers.IO) {
+            AtlasServerService.getSchedulerStatus()
+        }
+        prefsSummary = withContext(Dispatchers.IO) {
+            AtlasServerService.getChannelPrefsSummary(context)
         }
         val latest = withContext(Dispatchers.IO) {
             AtlasServerService.getExtraSourcesStats()
@@ -443,6 +568,7 @@ fun AtlasServerScreen() {
                         onRestart = { AtlasServerService.restart(context) },
                         onRefresh = { scope.launch { refreshHealthNow() } },
                         onCopy = { label, url -> copyToClipboard(label, url) },
+                        onShowQr = { label, desc, url -> qrTarget = Triple(label, desc, url) },
                         onShare = { url -> shareServerUrl(context, url) },
                         onOpenBrowser = { url ->
                             val opened = openInBrowser(context, url)
@@ -458,7 +584,11 @@ fun AtlasServerScreen() {
                         settings = settings,
                         catalogStats = catalogStats,
                         healthSummary = streamHealth,
+                        epgStatus = epgStatus,
+                        schedulerStatus = schedulerStatus,
+                        prefsSummary = prefsSummary,
                         reloading = reloadingStreams,
+                        refreshingEpg = refreshingEpg,
                         onRefreshCatalog = { syncAndReloadStreams(showRefreshedToast = true) },
                         onStartHealthCheck = {
                             scope.launch {
@@ -474,6 +604,30 @@ fun AtlasServerScreen() {
                                             AtlasServerService.getStreamHealthSummary()
                                         }
                                     }
+                                }
+                            }
+                        },
+                        onRefreshEpg = {
+                            scope.launch {
+                                refreshingEpg = true
+                                try {
+                                    val latestCfg = app.settings.settingsFlow.first().toExtraSourcesConfig()
+                                    val updated = withContext(Dispatchers.IO) {
+                                        AtlasServerService.syncExtraSources(context, latestCfg)
+                                        AtlasServerService.refreshEpg(context)
+                                    }
+                                    if (updated != null) {
+                                        epgStatus = updated
+                                        showMessage(
+                                            context.getString(
+                                                R.string.streams_epg_refreshed,
+                                                updated.channelsMatched,
+                                                updated.totalProgrammes
+                                            )
+                                        )
+                                    }
+                                } finally {
+                                    refreshingEpg = false
                                 }
                             }
                         },
@@ -518,6 +672,63 @@ fun AtlasServerScreen() {
                                 )
                             }
                         },
+                        onSelectAutoRefreshHours = { hours ->
+                            scope.launch {
+                                val cfg = app.settings.updateAutoRefreshHours(hours)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                schedulerStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getSchedulerStatus()
+                                }
+                            }
+                        },
+                        onToggleAutoHealthCheck = { enabled ->
+                            scope.launch {
+                                val cfg = app.settings.updateAutoHealthCheck(enabled)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                schedulerStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getSchedulerStatus()
+                                }
+                            }
+                        },
+                        onToggleEpgRegion = { code ->
+                            scope.launch {
+                                val cfg = app.settings.toggleEpgRegion(code)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                            }
+                        },
+                        onAddCustomEpgUrl = { url ->
+                            scope.launch {
+                                val cfg = app.settings.addCustomEpgUrl(url)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                                showMessage(context.getString(R.string.streams_epg_added))
+                            }
+                        },
+                        onRemoveCustomEpgUrl = { url ->
+                            scope.launch {
+                                val cfg = app.settings.removeCustomEpgUrl(url)
+                                withContext(Dispatchers.IO) {
+                                    AtlasServerService.syncExtraSources(context, cfg)
+                                }
+                                epgStatus = withContext(Dispatchers.IO) {
+                                    AtlasServerService.getEpgStatus()
+                                }
+                                showMessage(context.getString(R.string.streams_epg_removed))
+                            }
+                        },
                         onNotify = ::showMessage
                     )
 
@@ -526,6 +737,16 @@ fun AtlasServerScreen() {
                         status = status,
                         batteryUnrestricted = batteryUnrestricted,
                         dataDir = context.filesDir.absolutePath,
+                        backupBusy = backupBusy,
+                        includeCredsInBackup = includeCredsInBackup,
+                        onToggleIncludeCredsInBackup = { includeCredsInBackup = it },
+                        onExportBackup = {
+                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                            exportBackupLauncher.launch("atlas-server-backup-$stamp.json")
+                        },
+                        onRestoreBackup = {
+                            restoreBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
                         onSaveNetwork = { bindLan, port ->
                             scope.launch {
                                 app.settings.updateNetwork(bindLan, port)
@@ -610,6 +831,16 @@ fun AtlasServerScreen() {
                 }
             }
         }
+    }
+
+    qrTarget?.let { (label, desc, url) ->
+        QrCodeDialog(
+            title = label,
+            subtitle = desc,
+            url = url,
+            onCopy = { copyToClipboard(label, url) },
+            onDismiss = { qrTarget = null }
+        )
     }
 }
 
@@ -751,6 +982,7 @@ private fun StatusTabContent(
     onRestart: () -> Unit,
     onRefresh: () -> Unit,
     onCopy: (String, String) -> Unit,
+    onShowQr: (String, String, String) -> Unit,
     onShare: (String) -> Unit,
     onOpenBrowser: (String) -> Unit,
     onGoToAuthSettings: () -> Unit,
@@ -1195,6 +1427,13 @@ private fun StatusTabContent(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        val descText = stringResource(item.descRes)
+                        SmallIconButton(
+                            icon = Icons.Rounded.QrCode2,
+                            contentDescription = stringResource(R.string.action_show_qr),
+                            onClick = { onShowQr(title, descText, fullUrl) },
+                            size = 34.dp
+                        )
                         if (item.shareable && !isTv) {
                             SmallIconButton(
                                 icon = Icons.Rounded.Share,
@@ -1268,6 +1507,11 @@ private fun SettingsTabContent(
     status: ServerStatus,
     batteryUnrestricted: Boolean,
     dataDir: String,
+    backupBusy: Boolean,
+    includeCredsInBackup: Boolean,
+    onToggleIncludeCredsInBackup: (Boolean) -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
     onSaveNetwork: (Boolean, Int) -> Unit,
     onToggleAuth: (Boolean) -> Unit,
     onSaveCredentials: (String, String, Boolean) -> Unit,
@@ -1545,7 +1789,60 @@ private fun SettingsTabContent(
             }
         }
 
-        // 4. Appearance & Info
+        // 4. Backup & Restore
+        ServerCard {
+            Text(
+                text = stringResource(R.string.settings_backup_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.settings_backup_subtitle),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingToggleRow(
+                title = stringResource(R.string.settings_backup_include_creds),
+                subtitle = stringResource(R.string.settings_backup_include_creds_warn),
+                checked = includeCredsInBackup,
+                onCheckedChange = onToggleIncludeCredsInBackup
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ActionPillButton(
+                    text = stringResource(if (backupBusy) R.string.settings_backup_working else R.string.settings_backup_export),
+                    icon = Icons.Rounded.Download,
+                    variant = ButtonVariant.PRIMARY,
+                    enabled = !backupBusy,
+                    onClick = onExportBackup
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.settings_backup_restore),
+                    icon = Icons.Rounded.UploadFile,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = !backupBusy,
+                    onClick = onRestoreBackup
+                )
+                if (backupBusy) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .align(Alignment.CenterVertically)
+                    )
+                }
+            }
+        }
+
+        // 5. Appearance & Info
         ServerCard {
             Text(
                 text = stringResource(R.string.settings_appearance_title),

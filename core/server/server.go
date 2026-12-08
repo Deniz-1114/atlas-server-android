@@ -44,6 +44,7 @@ type Instance struct {
 	srv     *http.Server
 	ln      net.Listener
 	cfg     *config.Config
+	cancel  context.CancelFunc
 	running bool
 }
 
@@ -135,13 +136,17 @@ func Start(opts Options) (*Instance, error) {
 	})
 	liveMgr := live.NewManager()
 	virtualFS.SetLiveChannelLister(func(ctx context.Context) []vfs.VFSLiveChannel {
-		channels := live.GetChannels(ctx)
+		channels := live.GetVisibleChannels(ctx)
 		out := make([]vfs.VFSLiveChannel, 0, len(channels))
 		for _, ch := range channels {
+			grp := ch.CleanGroup
+			if ch.Favorite && ch.CustomGroup == "" {
+				grp = live.FavoriteGroupLabel
+			}
 			out = append(out, vfs.VFSLiveChannel{
 				ID:         ch.ID,
 				Name:       ch.Name,
-				CleanGroup: ch.CleanGroup,
+				CleanGroup: grp,
 			})
 		}
 		return out
@@ -325,12 +330,15 @@ func Start(opts Options) (*Instance, error) {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	inst := &Instance{
 		srv:     srv,
 		ln:      ln,
 		cfg:     cfg,
+		cancel:  bgCancel,
 		running: true,
 	}
+	live.StartAutoRefreshLoop(bgCtx)
 
 	lan := config.DetectLANAddresses(cfg.Port)
 	log.Printf("================================================================")
@@ -373,8 +381,14 @@ func (i *Instance) Stop() error {
 		return nil
 	}
 	srv := i.srv
+	cancelFn := i.cancel
+	i.cancel = nil
 	i.running = false
 	i.mu.Unlock()
+
+	if cancelFn != nil {
+		cancelFn()
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

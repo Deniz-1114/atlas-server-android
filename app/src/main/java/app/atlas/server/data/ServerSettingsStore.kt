@@ -34,6 +34,10 @@ class ServerSettingsStore(private val context: Context) {
         private val KEY_INCLUDE_NEW_EXTRA_CHANNELS = booleanPreferencesKey("include_new_extra_channels")
         private val KEY_ENABLED_BUILTINS = stringPreferencesKey("enabled_builtin_playlists_json")
         private val KEY_CUSTOM_SOURCES = stringPreferencesKey("custom_m3u_sources_json")
+        private val KEY_ENABLED_EPG_REGIONS = stringPreferencesKey("enabled_epg_regions_json")
+        private val KEY_CUSTOM_EPG_URLS = stringPreferencesKey("custom_epg_urls_json")
+        private val KEY_AUTO_REFRESH_HOURS = intPreferencesKey("auto_refresh_hours")
+        private val KEY_AUTO_HEALTH_CHECK = booleanPreferencesKey("auto_health_check")
 
         private val VALID_THEMES = setOf("dark", "light")
         private val VALID_PALETTES = setOf("coral", "ocean", "forest", "violet")
@@ -62,6 +66,27 @@ class ServerSettingsStore(private val context: Context) {
                 .getOrDefault(emptyList())
         }
 
+        val rawEpgRegions = prefs[KEY_ENABLED_EPG_REGIONS]
+        val epgRegions = if (rawEpgRegions.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { AtlasJson.decodeFromString(stringListSerializer, rawEpgRegions) }
+                .getOrDefault(emptyList())
+                .map { it.lowercase() }
+                .filter { it in VALID_EPG_REGIONS }
+                .distinct()
+        }
+
+        val rawEpgUrls = prefs[KEY_CUSTOM_EPG_URLS]
+        val customEpgUrls = if (rawEpgUrls.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching { AtlasJson.decodeFromString(stringListSerializer, rawEpgUrls) }
+                .getOrDefault(emptyList())
+                .filter { isValidHttpUrl(it) }
+                .distinct()
+        }
+
         ServerSettings(
             bindLan = prefs[KEY_BIND_LAN] ?: true,
             port = (prefs[KEY_PORT] ?: DEFAULT_PORT).coerceIn(MIN_PORT, MAX_PORT),
@@ -75,7 +100,11 @@ class ServerSettingsStore(private val context: Context) {
             colorPalette = prefs[KEY_COLOR_PALETTE]?.takeIf { it in VALID_PALETTES } ?: "coral",
             includeNewExtraChannels = prefs[KEY_INCLUDE_NEW_EXTRA_CHANNELS] ?: true,
             enabledBuiltinPlaylists = builtins,
-            customM3USources = customSources
+            customM3USources = customSources,
+            enabledEpgRegions = epgRegions,
+            customEpgUrls = customEpgUrls,
+            autoRefreshHours = normalizeAutoRefreshHours(prefs[KEY_AUTO_REFRESH_HOURS] ?: 12),
+            autoHealthCheck = prefs[KEY_AUTO_HEALTH_CHECK] ?: false
         )
     }
 
@@ -191,10 +220,89 @@ class ServerSettingsStore(private val context: Context) {
 
     suspend fun replaceExtraSourcesConfig(config: ExtraSourcesConfig) {
         val validBuiltins = config.enabledBuiltins.filter { it in VALID_BUILTIN_IDS }.distinct()
+        val validRegions = config.enabledEpgRegions.map { it.lowercase() }.filter { it in VALID_EPG_REGIONS }.distinct()
+        val validEpgUrls = config.customEpgUrls.map { it.trim() }.filter { isValidHttpUrl(it) }.distinct()
         context.serverDataStore.edit { prefs ->
             prefs[KEY_INCLUDE_NEW_EXTRA_CHANNELS] = config.includeNewChannels
             prefs[KEY_ENABLED_BUILTINS] = AtlasJson.encodeToString(stringListSerializer, validBuiltins)
             prefs[KEY_CUSTOM_SOURCES] = AtlasJson.encodeToString(customListSerializer, config.customSources)
+            prefs[KEY_ENABLED_EPG_REGIONS] = AtlasJson.encodeToString(stringListSerializer, validRegions)
+            prefs[KEY_CUSTOM_EPG_URLS] = AtlasJson.encodeToString(stringListSerializer, validEpgUrls)
+            prefs[KEY_AUTO_REFRESH_HOURS] = normalizeAutoRefreshHours(config.autoRefreshHours)
+            prefs[KEY_AUTO_HEALTH_CHECK] = config.autoHealthCheck
+        }
+    }
+
+    suspend fun updateAutoRefreshHours(hours: Int): ExtraSourcesConfig {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_AUTO_REFRESH_HOURS] = normalizeAutoRefreshHours(hours)
+        }
+        return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun updateAutoHealthCheck(enabled: Boolean): ExtraSourcesConfig {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_AUTO_HEALTH_CHECK] = enabled
+        }
+        return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun toggleEpgRegion(regionCode: String): ExtraSourcesConfig {
+        val code = regionCode.lowercase().trim()
+        if (code !in VALID_EPG_REGIONS) return getSettings().toExtraSourcesConfig()
+        context.serverDataStore.edit { prefs ->
+            val current = prefs[KEY_ENABLED_EPG_REGIONS]?.let { raw ->
+                runCatching { AtlasJson.decodeFromString(stringListSerializer, raw) }.getOrNull()
+            }.orEmpty().toMutableList()
+            if (code in current) current.removeAll { it == code } else current.add(code)
+            prefs[KEY_ENABLED_EPG_REGIONS] = AtlasJson.encodeToString(stringListSerializer, current.distinct())
+        }
+        return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun addCustomEpgUrl(rawUrl: String): ExtraSourcesConfig {
+        val clean = rawUrl.trim()
+        if (!isValidHttpUrl(clean)) return getSettings().toExtraSourcesConfig()
+        context.serverDataStore.edit { prefs ->
+            val current = prefs[KEY_CUSTOM_EPG_URLS]?.let { raw ->
+                runCatching { AtlasJson.decodeFromString(stringListSerializer, raw) }.getOrNull()
+            }.orEmpty().toMutableList()
+            if (current.none { it.equals(clean, ignoreCase = true) }) {
+                current.add(clean)
+            }
+            prefs[KEY_CUSTOM_EPG_URLS] = AtlasJson.encodeToString(stringListSerializer, current)
+        }
+        return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun removeCustomEpgUrl(url: String): ExtraSourcesConfig {
+        context.serverDataStore.edit { prefs ->
+            val current = prefs[KEY_CUSTOM_EPG_URLS]?.let { raw ->
+                runCatching { AtlasJson.decodeFromString(stringListSerializer, raw) }.getOrNull()
+            }.orEmpty().filterNot { it.equals(url, ignoreCase = true) }
+            prefs[KEY_CUSTOM_EPG_URLS] = AtlasJson.encodeToString(stringListSerializer, current)
+        }
+        return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun applyAndroidBackupSettings(backup: AndroidBackupSettings) {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_BIND_LAN] = backup.bindLan
+            prefs[KEY_PORT] = backup.port.coerceIn(MIN_PORT, MAX_PORT)
+            prefs[KEY_AUTO_START] = backup.autoStartOnLaunch
+            prefs[KEY_START_ON_BOOT] = backup.startOnBoot
+            prefs[KEY_KEEP_AWAKE] = backup.keepAwake
+            if (backup.themeMode in VALID_THEMES) {
+                prefs[KEY_THEME_MODE] = backup.themeMode
+            }
+            if (backup.colorPalette in VALID_PALETTES) {
+                prefs[KEY_COLOR_PALETTE] = backup.colorPalette
+            }
+            if (backup.credentialsIncluded) {
+                prefs[KEY_AUTH_ENABLED] = backup.authEnabled
+                prefs[KEY_LAN_USERNAME] = backup.lanUsername.trim()
+                prefs[KEY_LAN_PASSWORD] = backup.lanPassword
+            }
         }
     }
 

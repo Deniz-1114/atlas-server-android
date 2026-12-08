@@ -3,6 +3,8 @@ package app.atlas.server.data
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.net.URI
 import java.security.SecureRandom
 import java.util.Locale
@@ -121,6 +123,28 @@ val AtlasJson = Json {
     encodeDefaults = true
 }
 
+private val AtlasPrettyJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+    coerceInputValues = true
+    encodeDefaults = true
+    prettyPrint = true
+}
+
+fun attachAndroidSettingsToBackup(goBundleJson: String, androidSettings: AndroidBackupSettings): String {
+    val root = AtlasJson.parseToJsonElement(goBundleJson).jsonObject
+    val settingsElem = AtlasJson.encodeToJsonElement(AndroidBackupSettings.serializer(), androidSettings)
+    val merged = JsonObject(root + ("android_settings" to settingsElem))
+    return AtlasPrettyJson.encodeToString(JsonObject.serializer(), merged)
+}
+
+fun extractAndroidSettingsFromBackup(bundleJson: String): AndroidBackupSettings? = runCatching {
+    val root = AtlasJson.parseToJsonElement(bundleJson).jsonObject
+    val elem = root["android_settings"] ?: return@runCatching null
+    if (elem !is JsonObject) return@runCatching null
+    AtlasJson.decodeFromJsonElement(AndroidBackupSettings.serializer(), elem)
+}.getOrNull()
+
 @Serializable
 data class CustomM3USource(
     val id: String,
@@ -131,11 +155,83 @@ data class CustomM3USource(
     val enabled: Boolean = true
 )
 
+val VALID_EPG_REGIONS: Set<String> = setOf("az", "bg", "cy")
+val AUTO_REFRESH_OPTIONS: List<Int> = listOf(0, 6, 12, 24)
+
+fun normalizeAutoRefreshHours(hours: Int): Int = when {
+    hours <= 0 -> 0
+    hours <= 6 -> 6
+    hours <= 12 -> 12
+    else -> 24
+}
+
 @Serializable
 data class ExtraSourcesConfig(
     @SerialName("include_new_channels") val includeNewChannels: Boolean = true,
     @SerialName("enabled_builtins") val enabledBuiltins: List<String> = DEFAULT_ENABLED_BUILTINS,
-    @SerialName("custom_sources") val customSources: List<CustomM3USource> = emptyList()
+    @SerialName("custom_sources") val customSources: List<CustomM3USource> = emptyList(),
+    @SerialName("enabled_epg_regions") val enabledEpgRegions: List<String> = emptyList(),
+    @SerialName("custom_epg_urls") val customEpgUrls: List<String> = emptyList(),
+    @SerialName("auto_refresh_hours") val autoRefreshHours: Int = 12,
+    @SerialName("auto_health_check") val autoHealthCheck: Boolean = false
+)
+
+@Serializable
+data class EPGStatus(
+    @SerialName("channels_matched") val channelsMatched: Int = 0,
+    @SerialName("total_programmes") val totalProgrammes: Int = 0,
+    @SerialName("active_regions") val activeRegions: List<String> = listOf("tr"),
+    @SerialName("custom_urls") val customUrls: List<String> = emptyList(),
+    @SerialName("last_updated") val lastUpdated: Long = 0L,
+    val refreshing: Boolean = false
+)
+
+@Serializable
+data class SchedulerStatus(
+    val enabled: Boolean = false,
+    @SerialName("interval_hours") val intervalHours: Int = 0,
+    @SerialName("auto_health_check") val autoHealthCheck: Boolean = false,
+    val running: Boolean = false,
+    @SerialName("last_run_at") val lastRunAt: Long = 0L,
+    @SerialName("next_run_at") val nextRunAt: Long = 0L,
+    @SerialName("last_error") val lastError: String = ""
+)
+
+@Serializable
+data class ChannelPrefsSummary(
+    @SerialName("total_overrides") val totalOverrides: Int = 0,
+    @SerialName("hidden_count") val hiddenCount: Int = 0,
+    @SerialName("favorite_count") val favoriteCount: Int = 0,
+    @SerialName("renamed_count") val renamedCount: Int = 0,
+    @SerialName("regrouped_count") val regroupedCount: Int = 0
+)
+
+@Serializable
+data class AndroidBackupSettings(
+    @SerialName("bind_lan") val bindLan: Boolean = true,
+    val port: Int = DEFAULT_PORT,
+    @SerialName("auth_enabled") val authEnabled: Boolean = false,
+    @SerialName("lan_username") val lanUsername: String = "",
+    @SerialName("lan_password") val lanPassword: String = "",
+    @SerialName("auto_start_on_launch") val autoStartOnLaunch: Boolean = true,
+    @SerialName("start_on_boot") val startOnBoot: Boolean = false,
+    @SerialName("keep_awake") val keepAwake: Boolean = true,
+    @SerialName("theme_mode") val themeMode: String = "dark",
+    @SerialName("color_palette") val colorPalette: String = "coral",
+    @SerialName("credentials_included") val credentialsIncluded: Boolean = false
+)
+
+@Serializable
+data class BackupRestoreSummary(
+    @SerialName("builtins_enabled") val builtinsEnabled: Int = 0,
+    @SerialName("custom_sources") val customSources: Int = 0,
+    @SerialName("m3u_files_restored") val m3uFilesRestored: Int = 0,
+    @SerialName("channel_prefs_count") val channelPrefsCount: Int = 0,
+    @SerialName("custom_epg_urls") val customEpgUrls: Int = 0,
+    @SerialName("library_restored") val libraryRestored: Boolean = false,
+    @SerialName("watchlist_restored") val watchlistRestored: Boolean = false,
+    @SerialName("has_android_settings") val hasAndroidSettings: Boolean = false,
+    @SerialName("auto_refresh_hours") val autoRefreshHours: Int = 0
 )
 
 @Serializable
@@ -192,7 +288,11 @@ data class ServerSettings(
     val colorPalette: String = "coral",
     val includeNewExtraChannels: Boolean = true,
     val enabledBuiltinPlaylists: List<String> = DEFAULT_ENABLED_BUILTINS,
-    val customM3USources: List<CustomM3USource> = emptyList()
+    val customM3USources: List<CustomM3USource> = emptyList(),
+    val enabledEpgRegions: List<String> = emptyList(),
+    val customEpgUrls: List<String> = emptyList(),
+    val autoRefreshHours: Int = 12,
+    val autoHealthCheck: Boolean = false
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"
@@ -212,7 +312,25 @@ data class ServerSettings(
     fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
         includeNewChannels = includeNewExtraChannels,
         enabledBuiltins = enabledBuiltinPlaylists,
-        customSources = customM3USources
+        customSources = customM3USources,
+        enabledEpgRegions = enabledEpgRegions,
+        customEpgUrls = customEpgUrls,
+        autoRefreshHours = normalizeAutoRefreshHours(autoRefreshHours),
+        autoHealthCheck = autoHealthCheck
+    )
+
+    fun toBackupSettings(includeCredentials: Boolean): AndroidBackupSettings = AndroidBackupSettings(
+        bindLan = bindLan,
+        port = port,
+        authEnabled = if (includeCredentials) authEnabled else false,
+        lanUsername = if (includeCredentials) lanUsername else "",
+        lanPassword = if (includeCredentials) lanPassword else "",
+        autoStartOnLaunch = autoStartOnLaunch,
+        startOnBoot = startOnBoot,
+        keepAwake = keepAwake,
+        themeMode = themeMode,
+        colorPalette = colorPalette,
+        credentialsIncluded = includeCredentials
     )
 }
 

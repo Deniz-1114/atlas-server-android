@@ -22,8 +22,12 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.MainActivity
 import app.atlas.server.R
 import app.atlas.server.data.AtlasJson
+import app.atlas.server.data.BackupRestoreSummary
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
+import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerPhase
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.ServerStatus
@@ -522,5 +526,38 @@ class AtlasServerService : Service() {
             if (raw.isBlank()) null
             else AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
         }.getOrNull()
+
+        fun refreshEpg(context: Context): EPGStatus? = runCatching {
+            val raw = Mobile.refreshEPG(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(EPGStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getEpgStatus(): EPGStatus? = runCatching {
+            val raw = Mobile.getEPGStatus()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(EPGStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getSchedulerStatus(): SchedulerStatus? = runCatching {
+            val raw = Mobile.getSchedulerStatus()
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(SchedulerStatus.serializer(), raw)
+        }.getOrNull()
+
+        fun getChannelPrefsSummary(context: Context): ChannelPrefsSummary? = runCatching {
+            val raw = Mobile.getChannelPrefsSummary(context.filesDir.absolutePath)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(ChannelPrefsSummary.serializer(), raw)
+        }.getOrNull()
+
+        fun exportBackupJson(context: Context): String =
+            Mobile.exportBackupJSON(context.filesDir.absolutePath)
+
+        fun importBackupJson(context: Context, bundleJson: String): BackupRestoreSummary {
+            val raw = Mobile.importBackupJSON(context.filesDir.absolutePath, bundleJson)
+            return if (raw.isBlank()) BackupRestoreSummary()
+            else AtlasJson.decodeFromString(BackupRestoreSummary.serializer(), raw)
+        }
     }
 }

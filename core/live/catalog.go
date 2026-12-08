@@ -33,18 +33,24 @@ type NamedSource struct {
 
 // Channel represents a parsed Live TV channel from Anthology's canli.m3u.
 type Channel struct {
-	ID           string        `json:"id"`
-	Key          string        `json:"key"`
-	Name         string        `json:"name"`
-	Group        string        `json:"group"`
-	CleanGroup   string        `json:"clean_group"`
-	Logo         string        `json:"logo"`
-	Lang         string        `json:"lang"`
-	StreamURL    string        `json:"stream_url,omitempty"`
-	Backups      []string      `json:"backups,omitempty"`
-	NamedSources []NamedSource `json:"named_sources,omitempty"`
-	IsSport      bool          `json:"is_sport"`
-	HasKool      bool          `json:"has_kool"`
+	ID            string        `json:"id"`
+	Key           string        `json:"key"`
+	Name          string        `json:"name"`
+	Group         string        `json:"group"`
+	CleanGroup    string        `json:"clean_group"`
+	Logo          string        `json:"logo"`
+	Lang          string        `json:"lang"`
+	StreamURL     string        `json:"stream_url,omitempty"`
+	Backups       []string      `json:"backups,omitempty"`
+	NamedSources  []NamedSource `json:"named_sources,omitempty"`
+	IsSport       bool          `json:"is_sport"`
+	HasKool       bool          `json:"has_kool"`
+	OriginalName  string        `json:"original_name,omitempty"`
+	OriginalGroup string        `json:"original_group,omitempty"`
+	Hidden        bool          `json:"hidden,omitempty"`
+	Favorite      bool          `json:"favorite,omitempty"`
+	CustomName    string        `json:"custom_name,omitempty"`
+	CustomGroup   string        `json:"custom_group,omitempty"`
 }
 
 var (
