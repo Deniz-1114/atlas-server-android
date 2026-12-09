@@ -122,3 +122,50 @@ func TestInternetRadioCRUDAndM3U(t *testing.T) {
 		t.Fatalf("deleted custom station should not appear in radio.m3u")
 	}
 }
+
+func TestBuiltinRadioStationCatalogIsValid(t *testing.T) {
+	if len(BuiltinRadioStations) < 30 {
+		t.Fatalf("expected a broad built-in radio catalog, got %d stations", len(BuiltinRadioStations))
+	}
+	seenIDs := make(map[string]bool, len(BuiltinRadioStations))
+	seenURLs := make(map[string]bool, len(BuiltinRadioStations))
+	trCount := 0
+	for _, st := range BuiltinRadioStations {
+		if st.ID == "" || st.Name == "" || st.Genre == "" || st.Country == "" {
+			t.Fatalf("built-in station has empty required field: %+v", st)
+		}
+		if seenIDs[st.ID] {
+			t.Fatalf("duplicate built-in station id %q", st.ID)
+		}
+		seenIDs[st.ID] = true
+		if seenURLs[st.URL] {
+			t.Fatalf("duplicate built-in stream URL %q (id %q)", st.URL, st.ID)
+		}
+		seenURLs[st.URL] = true
+		if !isValidRadioURL(st.URL) {
+			t.Fatalf("built-in station %q has an invalid stream URL %q", st.ID, st.URL)
+		}
+		if !strings.HasPrefix(st.URL, "https://") {
+			t.Fatalf("built-in station %q must use HTTPS, got %q", st.ID, st.URL)
+		}
+		if !st.Builtin || !st.Enabled {
+			t.Fatalf("built-in station %q should start builtin and enabled: %+v", st.ID, st)
+		}
+		if st.Country == "TR" {
+			trCount++
+		}
+	}
+	if trCount < 25 {
+		t.Fatalf("expected at least 25 Turkish stations, got %d", trCount)
+	}
+	for _, wantID := range []string{
+		"trt_fm", "trt_radyo1", "trt_radyo3", "trt_turku", "trt_nagme",
+		"trt_radyo_haber", "trt_antalya", "trt_gap",
+		"kral_fm", "kral_pop", "powerturk", "powerpop", "fenomen",
+		"radyo_turkuvaz", "number_one_fm", "metro_fm", "kafa_radyo",
+	} {
+		if !seenIDs[wantID] {
+			t.Fatalf("missing expected Turkish built-in station %q", wantID)
+		}
+	}
+}
