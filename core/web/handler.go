@@ -2916,7 +2916,7 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     /* ================================================================
-       Atlas v1.1.0 Web UI Polish — Vector Icons, Light Mode Fixes,
+       Atlas v1.1.1 Web UI Polish — Vector Icons, Light Mode Fixes,
        Discover Feed, Full Media & Radio Tab, Persistent Mini-Player,
        Skeleton Shimmers, Live EPG & Micro-Interactions
        ================================================================ */
@@ -3885,7 +3885,7 @@ const material3HTML = `<!DOCTYPE html>
         <div class="m3-top-brand">
           <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
           <span class="m3-top-title">Atlas</span>
-          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.1.0</span>
+          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.1.1</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span data-tr="Çevrimiçi" data-en="Online">Çevrimiçi</span>
