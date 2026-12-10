@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +76,14 @@ fun MediaRadioTabContent(
     onAddRadioStation: (name: String, url: String, genre: String, country: String) -> Unit,
     onToggleRadioStation: (id: String, enabled: Boolean) -> Unit,
     onDeleteRadioStation: (RadioStationItem) -> Unit,
+    radioCountry: String = "TR",
+    onRadioCountryChange: (String) -> Unit = {},
+    onRefreshRadioCatalog: () -> Unit = {},
+    refreshRadioCatalogBusy: Boolean = false,
+    radioDiscoverResults: List<RadioStationItem> = emptyList(),
+    radioDiscoverBusy: Boolean = false,
+    onSearchRadioDiscover: (query: String) -> Unit = {},
+    onImportRadioStation: (RadioStationItem) -> Unit = {},
     onCopy: (label: String, value: String) -> Unit,
     onShowQr: (title: String, desc: String, url: String) -> Unit
 ) {
@@ -85,6 +94,8 @@ fun MediaRadioTabContent(
     var stationUrl by remember { mutableStateOf("") }
     var stationGenre by remember { mutableStateOf("") }
     var stationCountry by remember { mutableStateOf("") }
+    var countryInput by remember(radioCountry) { mutableStateOf(radioCountry) }
+    var discoverQuery by remember { mutableStateOf("") }
 
     val extraDirDirty = extraDirInput.trim() != extraMediaDir.trim()
     val urlValid = stationUrl.isBlank() || isValidHttpUrl(stationUrl)
@@ -352,6 +363,56 @@ fun MediaRadioTabContent(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = countryInput,
+                    onValueChange = { countryInput = it.uppercase().take(5) },
+                    label = { Text(stringResource(R.string.radio_catalog_country_label)) },
+                    placeholder = { Text(stringResource(R.string.radio_catalog_country_hint)) },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.weight(1f)
+                )
+                ActionPillButton(
+                    text = stringResource(R.string.radio_catalog_apply),
+                    icon = Icons.Rounded.Save,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = countryInput.trim().isNotEmpty() &&
+                        countryInput.trim().uppercase() != radioCountry.uppercase(),
+                    onClick = { onRadioCountryChange(countryInput.trim().uppercase()) }
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (refreshRadioCatalogBusy) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent
+                    )
+                    Text(
+                        text = stringResource(R.string.radio_catalog_refreshing),
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            } else {
+                ActionPillButton(
+                    text = stringResource(R.string.action_refresh),
+                    icon = Icons.Rounded.Refresh,
+                    variant = ButtonVariant.SECONDARY,
+                    onClick = onRefreshRadioCatalog
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = stationName,
                 onValueChange = { stationName = it },
@@ -451,7 +512,10 @@ fun MediaRadioTabContent(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = st.genre.ifBlank { st.url },
+                                    text = listOf(
+                                        st.genre.ifBlank { st.url },
+                                        st.subtitle
+                                    ).filter { it.isNotBlank() }.joinToString(" · "),
                                     color = colors.textSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -480,6 +544,93 @@ fun MediaRadioTabContent(
                                     checkedTrackColor = colors.accent
                                 )
                             )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.5f), thickness = 0.75.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.radio_discover_title),
+                color = colors.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedTextField(
+                value = discoverQuery,
+                onValueChange = { discoverQuery = it },
+                label = { Text(stringResource(R.string.radio_discover_hint)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (radioDiscoverBusy) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent
+                    )
+                }
+            } else {
+                ActionPillButton(
+                    text = stringResource(R.string.radio_discover_search),
+                    icon = Icons.Rounded.Search,
+                    variant = ButtonVariant.SECONDARY,
+                    enabled = discoverQuery.trim().length >= 2,
+                    onClick = { onSearchRadioDiscover(discoverQuery.trim()) }
+                )
+            }
+
+            if (radioDiscoverResults.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    radioDiscoverResults.forEach { st ->
+                        Surface(
+                            shape = AtlasShapes.Control,
+                            color = colors.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, colors.cardBorder.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (st.country.isNotBlank()) "${st.name} • ${st.country}" else st.name,
+                                        color = colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = listOf(st.genre, st.subtitle)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        color = colors.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                SmallIconButton(
+                                    icon = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.radio_discover_import),
+                                    onClick = { onImportRadioStation(st) },
+                                    size = 28.dp
+                                )
+                            }
                         }
                     }
                 }

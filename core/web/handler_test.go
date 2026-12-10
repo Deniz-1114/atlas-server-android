@@ -505,3 +505,123 @@ func TestTier4MediaRadioAndHTTPSBaseURL(t *testing.T) {
 }
 
 
+
+// The radio directory endpoints must work against any mirror, so the test points
+// the media package at a local fake instead of the real Radio Browser API.
+func TestRadioDirectoryEndpoints(t *testing.T) {
+	cfg, _, h, _ := setupTestServer(t, false)
+	tmp := filepath.Dir(cfg.LibraryPath)
+	media.SetDataDir(tmp)
+	media.SetDefaultRadioCountry("TR")
+	t.Cleanup(func() {
+		media.SetRadioBrowserServers(nil)
+		media.SetDefaultRadioCountry("TR")
+	})
+
+	var lastQuery string
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[
+			{"stationuuid":"uuid-1","name":"Directory One","url":"https://example.org/one.mp3",
+			 "url_resolved":"https://example.org/one.mp3","favicon":"https://example.org/one.png",
+			 "tags":"jazz,smooth","country_code":"TR","codec":"MP3","bitrate":128,"votes":9},
+			{"stationuuid":"uuid-2","name":"Directory Two","url":"https://example.org/two.mp3",
+			 "url_resolved":"https://example.org/two.mp3","tags":"news","country_code":"DE",
+			 "codec":"AAC","bitrate":96}
+		]`))
+	}))
+	defer mirror.Close()
+	host := strings.TrimPrefix(mirror.URL, "http://")
+	media.SetRadioBrowserServers([]string{host})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", h.HandleAPI)
+	mux.HandleFunc("/radio.m3u", h.HandleRadioM3U)
+
+	// Browse: country is passed through to the directory.
+	reqBrowse := httptest.NewRequest(http.MethodGet, "/api/radio/browse?country=tr&q=jazz&limit=10", nil)
+	wBrowse := httptest.NewRecorder()
+	mux.ServeHTTP(wBrowse, reqBrowse)
+	if wBrowse.Code != http.StatusOK {
+		t.Fatalf("browse failed (%d): %s", wBrowse.Code, wBrowse.Body.String())
+	}
+	var browseResp struct {
+		Stations []media.RadioStation `json:"stations"`
+		Count    int                  `json:"count"`
+	}
+	if err := json.Unmarshal(wBrowse.Body.Bytes(), &browseResp); err != nil {
+		t.Fatalf("invalid browse JSON: %v", err)
+	}
+	if browseResp.Count != 2 || browseResp.Stations[0].ID != "rb_uuid-1" {
+		t.Fatalf("unexpected browse response: %+v", browseResp)
+	}
+	if !strings.Contains(lastQuery, "countrycode=TR") || !strings.Contains(lastQuery, "name=jazz") {
+		t.Fatalf("expected country/name filters upstream, got %q", lastQuery)
+	}
+	if browseResp.Stations[0].Genre == "" || browseResp.Stations[0].Builtin {
+		t.Fatalf("unexpected station metadata: %+v", browseResp.Stations[0])
+	}
+
+	// Refresh: rebuilds and persists the catalog.
+	reqRefresh := httptest.NewRequest(http.MethodPost, "/api/radio/catalog/refresh", nil)
+	wRefresh := httptest.NewRecorder()
+	mux.ServeHTTP(wRefresh, reqRefresh)
+	if wRefresh.Code != http.StatusOK {
+		t.Fatalf("refresh failed (%d): %s", wRefresh.Code, wRefresh.Body.String())
+	}
+	var refreshResp struct {
+		Count   int            `json:"count"`
+		Catalog map[string]any `json:"catalog"`
+	}
+	if err := json.Unmarshal(wRefresh.Body.Bytes(), &refreshResp); err != nil {
+		t.Fatalf("invalid refresh JSON: %v", err)
+	}
+	if refreshResp.Count != 2 || refreshResp.Catalog["country"] != "TR" {
+		t.Fatalf("unexpected refresh response: %+v", refreshResp)
+	}
+
+	// The catalog now serves /api/radio and /radio.m3u without any network I/O.
+	reqList := httptest.NewRequest(http.MethodGet, "/api/radio", nil)
+	wList := httptest.NewRecorder()
+	mux.ServeHTTP(wList, reqList)
+	var listResp struct {
+		Stations []media.RadioStation `json:"stations"`
+		Count    int                  `json:"count"`
+		Catalog  map[string]any       `json:"catalog"`
+	}
+	if err := json.Unmarshal(wList.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("invalid list JSON: %v", err)
+	}
+	if listResp.Count != 2 || listResp.Catalog["country"] != "TR" {
+		t.Fatalf("unexpected list response: %+v", listResp)
+	}
+
+	reqM3U := httptest.NewRequest(http.MethodGet, "/radio.m3u", nil)
+	wM3U := httptest.NewRecorder()
+	mux.ServeHTTP(wM3U, reqM3U)
+	body := wM3U.Body.String()
+	if !strings.Contains(body, "https://example.org/one.mp3") || !strings.Contains(body, `radio="true"`) {
+		t.Fatalf("directory stations missing from radio.m3u:\n%s", body)
+	}
+
+	// Import pins the station into the saved list even if the mirror is gone.
+	host2 := host
+	reqImport := httptest.NewRequest(http.MethodPost, "/api/radio/import/uuid-2", nil)
+	wImport := httptest.NewRecorder()
+	mux.ServeHTTP(wImport, reqImport)
+	if wImport.Code != http.StatusCreated {
+		t.Fatalf("import failed (%d): %s (mirror %s)", wImport.Code, wImport.Body.String(), host2)
+	}
+	if !strings.Contains(wImport.Body.String(), "example.org/two.mp3") {
+		t.Fatalf("import response missing stream URL: %s", wImport.Body.String())
+	}
+
+	// Country switch is reported back.
+	reqCountry := httptest.NewRequest(http.MethodPut, "/api/radio/country", strings.NewReader(`{"country":"DE"}`))
+	wCountry := httptest.NewRecorder()
+	mux.ServeHTTP(wCountry, reqCountry)
+	if wCountry.Code != http.StatusOK || !strings.Contains(wCountry.Body.String(), `"country":"DE"`) {
+		t.Fatalf("unexpected country response (%d): %s", wCountry.Code, wCountry.Body.String())
+	}
+}

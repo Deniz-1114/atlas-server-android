@@ -38,16 +38,23 @@ type Item struct {
 	fullPath  string
 }
 
-// RadioStation represents a built-in or user-added internet radio stream.
+// RadioStation represents a directory (Radio Browser) or user-added internet
+// radio stream. Directory stations carry the extra metadata the directory
+// exposes so the Android and Web UIs can show bitrate/codec/votes.
 type RadioStation struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Genre   string `json:"genre"`
-	Country string `json:"country"`
-	URL     string `json:"url"`
-	Logo    string `json:"logo,omitempty"`
-	Builtin bool   `json:"builtin"`
-	Enabled bool   `json:"enabled"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Genre    string `json:"genre"`
+	Country  string `json:"country"`
+	URL      string `json:"url"`
+	Logo     string `json:"logo,omitempty"`
+	Builtin  bool   `json:"builtin"`
+	Enabled  bool   `json:"enabled"`
+	UUID     string `json:"stationuuid,omitempty"`
+	Homepage string `json:"homepage,omitempty"`
+	Codec    string `json:"codec,omitempty"`
+	Bitrate  int    `json:"bitrate,omitempty"`
+	Votes    int    `json:"votes,omitempty"`
 }
 
 type radioDiskState struct {
@@ -78,407 +85,6 @@ var allowedExtensions = map[string]mediaExtInfo{
 	".ts":   {kind: "video", mime: "video/mp2t"},
 }
 
-// BuiltinRadioStations lists verified official public/FTA HTTPS internet radio streams.
-var BuiltinRadioStations = []RadioStation{
-	{
-		ID:      "trt_fm",
-		Name:    "TRT FM",
-		Genre:   "Pop & Variety",
-		Country: "TR",
-		URL:     "https://radio-trtfm.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_radyo1",
-		Name:    "TRT Radyo 1",
-		Genre:   "News & Talk",
-		Country: "TR",
-		URL:     "https://radio-trtradyo1.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_radyo3",
-		Name:    "TRT Radyo 3",
-		Genre:   "Classical & Jazz",
-		Country: "TR",
-		URL:     "https://radio-trtradyo3.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_turku",
-		Name:    "TRT Türkü",
-		Genre:   "Turkish Folk",
-		Country: "TR",
-		URL:     "https://radio-trtturku.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_nagme",
-		Name:    "TRT Nağme",
-		Genre:   "Turkish Classical",
-		Country: "TR",
-		URL:     "https://radio-trtnagme.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	// --- TRT national, international and regional radio (official TRT CDN) ---
-	{
-		ID:      "trt_radyo_haber",
-		Name:    "TRT Radyo Haber",
-		Genre:   "News & Talk",
-		Country: "TR",
-		URL:     "https://radio-trtradyohaber.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_tsr",
-		Name:    "TRT Türkiye'nin Sesi",
-		Genre:   "International",
-		Country: "TR",
-		URL:     "https://radio-trttsr.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_memleketim",
-		Name:    "TRT Memleketim FM",
-		Genre:   "Turkish Folk",
-		Country: "TR",
-		URL:     "https://radio-trtmemleketimfm.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_vot",
-		Name:    "TRT Voice of Turkey",
-		Genre:   "International",
-		Country: "TR",
-		URL:     "https://radio-trtvotworld.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_antalya",
-		Name:    "TRT Antalya",
-		Genre:   "Regional",
-		Country: "TR",
-		URL:     "https://radio-trtantalya.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_cukurova",
-		Name:    "TRT Çukurova",
-		Genre:   "Regional",
-		Country: "TR",
-		URL:     "https://radio-trtcukurova.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_gap",
-		Name:    "TRT GAP Diyarbakır",
-		Genre:   "Regional",
-		Country: "TR",
-		URL:     "https://radio-trtgap.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_erzurum",
-		Name:    "TRT Erzurum",
-		Genre:   "Regional",
-		Country: "TR",
-		URL:     "https://radio-trterzurum.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "trt_trabzon",
-		Name:    "TRT Trabzon",
-		Genre:   "Regional",
-		Country: "TR",
-		URL:     "https://radio-trttrabzon.live.trt.com.tr/master.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	// --- Turkish commercial radio (official station CDNs) ---
-	{
-		ID:      "kral_fm",
-		Name:    "Kral FM",
-		Genre:   "Turkish Pop & Arabesk",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/kralfm/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "kral_pop",
-		Name:    "Kral Pop",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/kralpop/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "powerturk",
-		Name:    "Power Türk",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://live.powerapp.com.tr/powerturk/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "powerturk_akustik",
-		Name:    "Power Türk Akustik",
-		Genre:   "Acoustic",
-		Country: "TR",
-		URL:     "https://live.powerapp.com.tr/powerturkakustik/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "powerpop",
-		Name:    "Power Pop",
-		Genre:   "Pop & Rock Hits",
-		Country: "TR",
-		URL:     "https://live.powerapp.com.tr/powerpop/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "power_love",
-		Name:    "Power Love",
-		Genre:   "Slow & Love",
-		Country: "TR",
-		URL:     "https://live.powerapp.com.tr/powerlove/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "fenomen",
-		Name:    "Radyo Fenomen",
-		Genre:   "Dance & Pop",
-		Country: "TR",
-		URL:     "https://live.radyofenomen.com/fenomen/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "fenomen_turk",
-		Name:    "Fenomen Türk",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://live.radyofenomen.com/fenomenturk/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "fenomen_pop",
-		Name:    "Fenomen Pop",
-		Genre:   "Pop",
-		Country: "TR",
-		URL:     "https://live.radyofenomen.com/fenomenpop/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "fenomen_akustik",
-		Name:    "Fenomen Akustik",
-		Genre:   "Acoustic",
-		Country: "TR",
-		URL:     "https://live.radyofenomen.com/fenomenakustik/abr/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "radyo_turkuvaz",
-		Name:    "Radyo Turkuvaz",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://trkvz-radyolar.ercdn.net/radyoturkuvaz/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "ahaber_radyo",
-		Name:    "A Haber Radyo",
-		Genre:   "News & Talk",
-		Country: "TR",
-		URL:     "https://trkvz-radyolar.ercdn.net/ahaberradyo/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "best_fm",
-		Name:    "Best FM",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/bestfm/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "show_radyo",
-		Name:    "Show Radyo",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/showradyo/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "radyo_d",
-		Name:    "Radyo D",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "pal_fm",
-		Name:    "Pal FM",
-		Genre:   "Pop",
-		Country: "TR",
-		URL:     "https://moondigitaledge.radyotvonline.net/palfm/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "radyo_7",
-		Name:    "Radyo 7",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/radyo7/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "haberturk_radyo",
-		Name:    "Habertürk Radyo",
-		Genre:   "News & Talk",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/haberturk/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "metro_fm",
-		Name:    "Metro FM",
-		Genre:   "Pop & Rock",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/metrofm/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "number_one_fm",
-		Name:    "Number One FM",
-		Genre:   "Dance & Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/numberonefm/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "number_one_turk",
-		Name:    "Number One Türk",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/numberoneturk/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "kafa_radyo",
-		Name:    "Kafa Radyo",
-		Genre:   "Alternative Rock",
-		Country: "TR",
-		URL:     "https://dygedge2.radyotvonline.net/kafaradyo/playlist.m3u8",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "istanbul_fm",
-		Name:    "İstanbul FM",
-		Genre:   "Turkish Pop",
-		Country: "TR",
-		URL:     "https://yayin.istanbulfm.com.tr/istanbulfm",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "somafm_groovesalad",
-		Name:    "SomaFM · Groove Salad",
-		Genre:   "Ambient & Chill",
-		Country: "INT",
-		URL:     "https://ice1.somafm.com/groovesalad-128-mp3",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "somafm_dronezone",
-		Name:    "SomaFM · Drone Zone",
-		Genre:   "Ambient",
-		Country: "INT",
-		URL:     "https://ice1.somafm.com/dronezone-128-mp3",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "somafm_deepspaceone",
-		Name:    "SomaFM · Deep Space One",
-		Genre:   "Space Ambient",
-		Country: "INT",
-		URL:     "https://ice1.somafm.com/deepspaceone-128-mp3",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "somafm_defcon",
-		Name:    "SomaFM · DEF CON Radio",
-		Genre:   "Electronic",
-		Country: "INT",
-		URL:     "https://ice1.somafm.com/defcon-128-mp3",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "rp_main",
-		Name:    "Radio Paradise · Main Mix",
-		Genre:   "Eclectic",
-		Country: "INT",
-		URL:     "https://stream.radioparadise.com/aac-128",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "rp_mellow",
-		Name:    "Radio Paradise · Mellow Mix",
-		Genre:   "Mellow",
-		Country: "INT",
-		URL:     "https://stream.radioparadise.com/mellow-128",
-		Builtin: true,
-		Enabled: true,
-	},
-	{
-		ID:      "rp_rock",
-		Name:    "Radio Paradise · Rock Mix",
-		Genre:   "Rock",
-		Country: "INT",
-		URL:     "https://stream.radioparadise.com/rock-128",
-		Builtin: true,
-		Enabled: true,
-	},
-}
 
 var (
 	stateMu       sync.RWMutex
@@ -488,16 +94,22 @@ var (
 	radioLoaded   bool
 )
 
-// SetDataDir sets the server persistent data directory (hosting media/ and radio_stations.json).
+// SetDataDir sets the server persistent data directory (hosting media/, the
+// radio directory cache and radio_stations.json).
 func SetDataDir(dir string) {
 	clean := strings.TrimSpace(dir)
 	stateMu.Lock()
-	if clean != dataDirPath {
+	changed := clean != dataDirPath
+	if changed {
 		dataDirPath = clean
 		radioLoaded = false
 		radioState = radioDiskState{}
 	}
 	stateMu.Unlock()
+	if changed {
+		// The directory cache lives in the data dir, so re-read it on change.
+		ReloadRadioCatalog()
+	}
 }
 
 // SetExtraMediaDir configures an optional additional read-only folder to index (e.g. USB/Music on TV boxes).
@@ -790,6 +402,22 @@ func BuildMediaM3U(baseURL, filterKind string) string {
 
 // --- Internet Radio ---
 
+// hideRadioStationLocked records or clears the hidden flag for a directory
+// station. Callers must hold stateMu.
+func hideRadioStationLocked(id string, hidden bool) error {
+	filtered := radioState.DisabledBuiltins[:0]
+	for _, did := range radioState.DisabledBuiltins {
+		if did != id {
+			filtered = append(filtered, did)
+		}
+	}
+	if hidden {
+		filtered = append(filtered, id)
+	}
+	radioState.DisabledBuiltins = filtered
+	return saveRadioLocked()
+}
+
 func ensureRadioLoadedLocked() {
 	if radioLoaded {
 		return
@@ -840,7 +468,10 @@ func ReloadRadioState() {
 	stateMu.Unlock()
 }
 
-// ListRadioStations returns all built-in and custom internet radio stations.
+// ListRadioStations returns the internet radio stations served by /radio.m3u
+// and /api/radio: the Radio Browser directory catalog for the configured
+// country (read from the persisted cache, never from the network) followed by
+// user-added stations.
 func ListRadioStations() []RadioStation {
 	stateMu.Lock()
 	ensureRadioLoadedLocked()
@@ -851,13 +482,32 @@ func ListRadioStations() []RadioStation {
 	customCopy := append([]RadioStation(nil), radioState.CustomStations...)
 	stateMu.Unlock()
 
-	out := make([]RadioStation, 0, len(BuiltinRadioStations)+len(customCopy))
-	for _, st := range BuiltinRadioStations {
+	// A background refresh keeps the catalog warm without blocking this call,
+	// so a cold/offline device still serves the last persisted list.
+	RefreshRadioCatalogAsync()
+
+	catalog := RadioCatalog()
+	out := make([]RadioStation, 0, len(catalog)+len(customCopy))
+	for _, st := range catalog {
 		st.Enabled = !disabled[st.ID]
 		out = append(out, st)
 	}
 	out = append(out, customCopy...)
 	return out
+}
+
+// HideRadioStation hides a directory station (recorded by its ID) without
+// deleting it; directory stations cannot be deleted because the next catalog
+// refresh would bring them straight back.
+func HideRadioStation(id string, hidden bool) error {
+	clean := strings.TrimSpace(id)
+	if clean == "" {
+		return fmt.Errorf("missing station id")
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	ensureRadioLoadedLocked()
+	return hideRadioStationLocked(clean, hidden)
 }
 
 // CountEnabledRadioStations returns how many radio stations are currently enabled.
@@ -916,34 +566,38 @@ func AddCustomRadioStation(name, streamURL, genre, country, logo string) (RadioS
 	return st, nil
 }
 
-// UpdateRadioStation enables/disables a built-in or custom station, and optionally updates custom metadata.
+// UpdateRadioStation toggles a directory station (by ID) or updates a custom one.
 func UpdateRadioStation(id string, enabled *bool, name, genre, country, streamURL string) (RadioStation, error) {
 	id = strings.TrimSpace(id)
+
+	// Directory stations are addressed as "rb_<stationuuid>"; disabling one only
+	// records it in the hidden list, which survives catalog refreshes. This path
+	// reads the catalog before taking stateMu: RadioCatalog() may need stateMu
+	// itself to resolve the data dir, so locking first would deadlock.
+	if strings.HasPrefix(id, "rb_") {
+		if enabled != nil {
+			stateMu.Lock()
+			ensureRadioLoadedLocked()
+			err := hideRadioStationLocked(id, !*enabled)
+			stateMu.Unlock()
+			if err != nil {
+				return RadioStation{}, err
+			}
+		}
+		for _, st := range RadioCatalog() {
+			if st.ID == id {
+				if enabled != nil {
+					st.Enabled = *enabled
+				}
+				return st, nil
+			}
+		}
+		return RadioStation{}, os.ErrNotExist
+	}
+
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	ensureRadioLoadedLocked()
-
-	for _, b := range BuiltinRadioStations {
-		if b.ID == id {
-			if enabled != nil {
-				filtered := radioState.DisabledBuiltins[:0]
-				for _, did := range radioState.DisabledBuiltins {
-					if did != id {
-						filtered = append(filtered, did)
-					}
-				}
-				if !*enabled {
-					filtered = append(filtered, id)
-				}
-				radioState.DisabledBuiltins = filtered
-				b.Enabled = *enabled
-			}
-			if err := saveRadioLocked(); err != nil {
-				return RadioStation{}, err
-			}
-			return b, nil
-		}
-	}
 
 	for i := range radioState.CustomStations {
 		if radioState.CustomStations[i].ID == id {
@@ -974,18 +628,17 @@ func UpdateRadioStation(id string, enabled *bool, name, genre, country, streamUR
 	return RadioStation{}, os.ErrNotExist
 }
 
-// DeleteCustomRadioStation removes a user-added radio station (built-ins cannot be deleted, only disabled).
+// DeleteCustomRadioStation removes a user-added radio station. Directory
+// stations cannot be deleted (a refresh would restore them) - hide them instead.
 func DeleteCustomRadioStation(id string) error {
 	id = strings.TrimSpace(id)
+	if strings.HasPrefix(id, "rb_") {
+		return fmt.Errorf("directory radio stations cannot be deleted; hide them instead")
+	}
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	ensureRadioLoadedLocked()
 
-	for _, b := range BuiltinRadioStations {
-		if b.ID == id {
-			return fmt.Errorf("built-in radio stations cannot be deleted; disable them instead")
-		}
-	}
 	idx := -1
 	for i, st := range radioState.CustomStations {
 		if st.ID == id {

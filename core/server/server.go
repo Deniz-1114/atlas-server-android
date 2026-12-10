@@ -410,6 +410,9 @@ func Start(opts Options) (*Instance, error) {
 		running: true,
 	}
 	live.StartAutoRefreshLoop(bgCtx)
+	// Warm the internet-radio directory from its persisted cache and refresh it
+	// in the background when stale, so /radio.m3u stays responsive at startup.
+	media.RefreshRadioCatalogAsync()
 
 	lan := config.DetectLANAddressesWithScheme(cfg.Port, cfg.TLSEnabled)
 	log.Printf("================================================================")

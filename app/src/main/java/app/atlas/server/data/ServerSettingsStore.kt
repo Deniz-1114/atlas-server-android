@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import java.util.Locale
 
 private val Context.serverDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "atlas_server_settings"
@@ -51,6 +52,7 @@ class ServerSettingsStore(private val context: Context) {
         private val KEY_LOW_BATTERY_GUARD_ENABLED = booleanPreferencesKey("low_battery_guard_enabled")
         private val KEY_MIN_BATTERY_PERCENT = intPreferencesKey("min_battery_percent")
         private val KEY_EXTRA_MEDIA_DIR = stringPreferencesKey("extra_media_dir")
+        private val KEY_RADIO_COUNTRY = stringPreferencesKey("radio_country")
 
         // Crash recovery stats (persisted across OS kills & START_STICKY restarts)
         private val KEY_CLEAN_SHUTDOWN = booleanPreferencesKey("stat_clean_shutdown")
@@ -138,7 +140,8 @@ class ServerSettingsStore(private val context: Context) {
             maxBatteryTempC = (prefs[KEY_MAX_BATTERY_TEMP_C] ?: 45).coerceIn(38, 55),
             lowBatteryGuardEnabled = prefs[KEY_LOW_BATTERY_GUARD_ENABLED] ?: false,
             minBatteryPercent = (prefs[KEY_MIN_BATTERY_PERCENT] ?: 15).coerceIn(5, 50),
-            extraMediaDir = prefs[KEY_EXTRA_MEDIA_DIR].orEmpty()
+            extraMediaDir = prefs[KEY_EXTRA_MEDIA_DIR].orEmpty(),
+            radioCountry = normalizeRadioCountry(prefs[KEY_RADIO_COUNTRY])
         )
     }
 
@@ -390,6 +393,13 @@ class ServerSettingsStore(private val context: Context) {
         }
     }
 
+    /** Sets which country feeds the built-in internet radio catalog ("TR", "DE", "ALL" ...). */
+    suspend fun updateRadioCountry(country: String) {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_RADIO_COUNTRY] = normalizeRadioCountry(country)
+        }
+    }
+
     /**
      * Marks the engine as started. If the previous session did not shut down cleanly or this
      * start originated from an OS START_STICKY kill-restart, increments crashRecoveryCount.
@@ -490,6 +500,7 @@ class ServerSettingsStore(private val context: Context) {
             prefs[KEY_LOW_BATTERY_GUARD_ENABLED] = backup.lowBatteryGuardEnabled
             prefs[KEY_MIN_BATTERY_PERCENT] = backup.minBatteryPercent.coerceIn(5, 50)
             prefs[KEY_EXTRA_MEDIA_DIR] = backup.extraMediaDir.trim()
+            prefs[KEY_RADIO_COUNTRY] = normalizeRadioCountry(backup.radioCountry)
             if (backup.credentialsIncluded) {
                 prefs[KEY_AUTH_ENABLED] = backup.authEnabled
                 prefs[KEY_LAN_USERNAME] = backup.lanUsername.trim()
@@ -505,4 +516,12 @@ class ServerSettingsStore(private val context: Context) {
         return runCatching { AtlasJson.decodeFromString(customListSerializer, raw) }
             .getOrDefault(emptyList())
     }
+
+    private fun normalizeRadioCountry(raw: String?): String {
+        val clean = raw?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (clean == "ALL" || clean == "WORLD" || clean == "INT") return "ALL"
+        if (clean.length == 2 && clean.all { it in 'A'..'Z' }) return clean
+        return "TR"
+    }
+
 }

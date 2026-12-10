@@ -420,6 +420,98 @@ func SetLANSecurityConfig(allowlist string, rateLimit bool) error {
 	return nil
 }
 
+// SetRadioCountry configures which country feeds the built-in internet radio
+// catalog (ISO 3166-1 alpha-2, e.g. "TR"; "all"/"INT" for worldwide). Changing
+// it drops the cached catalog and kicks a background refresh.
+func SetRadioCountry(country string) {
+	clean := strings.TrimSpace(country)
+	if clean == "" {
+		clean = "TR"
+	}
+	media.SetDefaultRadioCountry(clean)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, _ = media.RefreshRadioCatalog(ctx, true)
+	}()
+}
+
+// GetRadioCountry returns the configured radio catalog country code.
+func GetRadioCountry() string {
+	return media.DefaultRadioCountry()
+}
+
+// RefreshRadioCatalog forces a re-fetch of the internet radio directory and
+// returns its status JSON.
+func RefreshRadioCatalog(dataDir string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	count, err := media.RefreshRadioCatalog(ctx, true)
+	info := media.RadioCatalogInfo()
+	info["count"] = count
+	if err != nil {
+		info["error"] = err.Error()
+	}
+	raw, marshalErr := json.Marshal(info)
+	if marshalErr != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// BrowseRadioStations searches the internet radio directory. country may be
+// empty (uses the configured default), q and tag may be empty.
+func BrowseRadioStations(dataDir string, country string, tag string, query string, limit int64) (string, error) {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cc := strings.TrimSpace(country)
+	if cc == "" {
+		cc = media.DefaultRadioCountry()
+	}
+	found, err := media.SearchRadioBrowser(ctx, cc, tag, query, int(limit))
+	if err != nil {
+		return "", err
+	}
+	stations := media.SearchResultStations(found)
+	raw, marshalErr := json.Marshal(stations)
+	if marshalErr != nil {
+		return "[]", nil
+	}
+	return string(raw), nil
+}
+
+// ImportRadioStation adds a directory station (by stationuuid) to the saved list.
+func ImportRadioStation(dataDir string, uuid string) (string, error) {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		media.SetDataDir(dataDir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	st, err := media.ImportRadioBrowserStation(ctx, uuid)
+	if err != nil {
+		return "", err
+	}
+	raw, marshalErr := json.Marshal(st)
+	if marshalErr != nil {
+		return "{}", nil
+	}
+	return string(raw), nil
+}
+
+// ReportRadioClick reports a play to the directory for popularity ranking.
+func ReportRadioClick(uuid string) {
+	media.ReportRadioBrowserClick(context.Background(), uuid)
+}
+
 // SetUIPrefs live-syncs the Android app's theme ("dark"|"light"), palette ("coral"|"ocean"|"forest"|"violet"),
 // and default language ("tr"|"en") to the embedded Web UI without restarting the server.
 func SetUIPrefs(themeMode string, colorPalette string, language string) {
