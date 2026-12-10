@@ -114,10 +114,25 @@ var builtinPresets = []ExtraSource{
 		Enabled: false,
 	},
 	{
-		ID:      "bgtv_seirsanduk",
+		// Scrapes seirsanduk.online: ~65 Bulgarian channels whose signed HLS URLs are
+		// renewed on demand (see bgtv.go). On by default because it is the only
+		// Bulgarian source that needs no login and covers channels the public
+		// playlists miss.
+		ID:      bgTVScraperID,
 		Name:    "BG Live TV · Seirsanduk",
 		Kind:    "scrape",
 		URL:     bgTVUpstream,
+		Enabled: true,
+	},
+	{
+		// iptv-org publishes the widest verified set of Bulgarian FTA streams
+		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
+		// Pairs well with the seirsanduk scraper above: matching channels merge,
+		// so each one gains the other playlist's URL as a backup mirror.
+		ID:      "iptv_org_bg",
+		Name:    "iptv-org BG",
+		Kind:    "builtin",
+		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/bg.m3u",
 		Enabled: false,
 	},
 }
@@ -166,37 +181,69 @@ var (
 
 // Exact normalized channel aliases for safe merging across different M3U naming conventions.
 var channelMatchAliases = map[string]string{
-	"360":            "tv360",
-	"360tv":          "tv360",
-	"24tv":           "kanal24",
-	"tr24tv":         "kanal24",
-	"tv24":           "kanal24",
-	"a2tv":           "a2",
-	"nowtv":          "now",
-	"trtspor1":       "trtspor",
-	"trtspor2":       "trtsporyildiz",
-	"haberturktv":    "haberturk",
-	"benguturktv":    "benguturk",
-	"flashhabertv":   "flashhaber",
-	"tgrtbelgeseltv": "tgrtbelgesel",
-	"powerturktv":    "powerturk",
-	"number1tv":      "nr1",
-	"numberonetv":    "nr1",
-	"krttv":          "krt",
-	"trt3":           "tbmmtv",
-	"trt3spor":       "trtspor",
-	"ntvhaber":       "ntv",
-	"trteba":         "trtebaortaokul",
+	"360":                "tv360",
+	"360tv":              "tv360",
+	"24tv":               "kanal24",
+	"tr24tv":             "kanal24",
+	"tv24":               "kanal24",
+	"a2tv":               "a2",
+	"nowtv":              "now",
+	"trtspor1":           "trtspor",
+	"trtspor2":           "trtsporyildiz",
+	"haberturktv":        "haberturk",
+	"benguturktv":        "benguturk",
+	"flashhabertv":       "flashhaber",
+	"tgrtbelgeseltv":     "tgrtbelgesel",
+	"powerturktv":        "powerturk",
+	"number1tv":          "nr1",
+	"numberonetv":        "nr1",
+	"krttv":              "krt",
+	"trt3":               "tbmmtv",
+	"trt3spor":           "trtspor",
+	"ntvhaber":           "ntv",
+	"trteba":             "trtebaortaokul",
 	"bloomberghtekonomi": "bloomberght",
 	"trt2kultursanat":    "trt2",
-	"azertv":         "aztv",
-	"xezertv":        "xezertv",
-	"kralpoptv":      "kralpop",
-	"tlctv":          "tlc",
-	"sozcu":          "sozcutv",
-	"ulke":           "ulketv",
-	"tgrt":           "tgrthaber",
-	"fenerbahcetv":   "fbtv",
+	"azertv":             "aztv",
+	"xezertv":            "xezertv",
+	"kralpoptv":          "kralpop",
+	"tlctv":              "tlc",
+	"sozcu":              "sozcutv",
+	"ulke":               "ulketv",
+	"tgrt":               "tgrthaber",
+	"fenerbahcetv":       "fbtv",
+
+	// Bulgarian FTA channels (iptv-org ids / site names -> one canonical key)
+	"bnt1":               "bnt1",
+	"bnt1hd":             "bnt1",
+	"bnt1bulgaria":       "bnt1",
+	"bnt2":               "bnt2",
+	"bnt2hd":             "bnt2",
+	"bnt3":               "bnt3",
+	"bnt3hd":             "bnt3",
+	"bnt4":               "bnt4",
+	"bnt4hd":             "bnt4",
+	"bntworld":           "bnt4",
+	"btv":                "btv",
+	"btvhd":              "btv",
+	"btvaction":          "btvaction",
+	"btvactionhd":        "btvaction",
+	"btvcinema":          "btvcinema",
+	"btvcomedy":          "btvcomedy",
+	"btvcomedyhd":        "btvcomedy",
+	"btvlady":            "btvlady",
+	"btvstory":           "btvstory",
+	"novatv":             "nova",
+	"novatvhd":           "nova",
+	"novanews":           "novanews",
+	"novasport":          "novasport",
+	"kinonova":           "kinonova",
+	"diemasport1":        "diemasport",
+	"city":               "citytv",
+	"tv1bg":              "tv1",
+	"tv1bulgaria":        "tv1",
+	"euronewsbulgaria":   "euronewsbulgaria",
+	"euronewsbg":         "euronewsbulgaria",
 }
 
 // SetDataDir configures the base directory used to store extra_sources.json, imported m3u files, and remote cache.
@@ -789,6 +836,13 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 		}
 
 		if matchIdx >= 0 {
+			// Backstop for channels that come from a Bulgarian playlist with no
+			// tvg-logo of its own: never leave them on the generic tile.
+			if out[matchIdx].Logo == "" || out[matchIdx].Logo == DefaultLogo {
+				if fill := bgChannelLogo(e.tvgID, e.tvgName, e.name); fill != "" {
+					out[matchIdx].Logo = fill
+				}
+			}
 			seen := channelURLs[matchIdx]
 			for _, u := range validURLs {
 				if seen[u] {
@@ -835,7 +889,12 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			cleanGroup = group
 		}
 
-		logo := e.logo
+		logo := strings.TrimSpace(e.logo)
+		if logo == "" {
+			// iptv-org / Free-TV BG playlists ship no tvg-logo, so look the channel
+			// up in the embedded Bulgarian logo table before giving up.
+			logo = bgChannelLogo(e.tvgID, e.tvgName, rawID, displayName)
+		}
 		if logo == "" {
 			logo = DefaultLogo
 		}
@@ -882,8 +941,8 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 }
 
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
-	if src.Kind == "scrape" && src.ID == "bgtv_seirsanduk" {
-		content, err := discoverBGTVM3U(ctx, &http.Client{Timeout: 8 * time.Second})
+	if src.Kind == "scrape" && src.ID == bgTVScraperID {
+		content, err := discoverBGTVM3U(ctx, &http.Client{Timeout: bgTVFetchTimeout})
 		return content, false, err
 	}
 	if src.Kind == "file" {

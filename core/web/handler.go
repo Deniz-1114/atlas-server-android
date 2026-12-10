@@ -1,9 +1,12 @@
 package web
 
 import (
+	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -145,6 +148,8 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveExtraSourcesDelete(w, r, strings.TrimPrefix(path, "/live/extra-sources/"))
 	case path == "/live/reload" && r.Method == http.MethodPost:
 		h.handleLiveReload(w, r)
+	case path == "/live/logo" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		h.handleLiveLogo(w, r)
 	case path == "/live/health" && r.Method == http.MethodGet:
 		h.handleLiveHealth(w, r)
 	case path == "/live/health/check" && r.Method == http.MethodPost:
@@ -844,6 +849,73 @@ func (h *Handler) handleLiveExtraSourcesDelete(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// liveLogoAllowedHosts are the hosts the Bulgarian logo table points at. The
+// endpoint is restricted to them so it can never be used to fetch arbitrary URLs.
+var liveLogoAllowedHosts = map[string]bool{
+	"i.imgur.com":                true,
+	"i.postimg.cc":               true,
+	"i.ibb.co":                   true,
+	"upload.wikimedia.org":       true,
+	"thumb.wikimedia.org":        true,
+	"static.wikia.nocookie.net":  true,
+	"rmtv.bg":                    true,
+	"tvsb.bg":                    true,
+}
+
+// handleLiveLogo serves a channel logo through our own origin (/live/logo?id=...),
+// so M3U players are not made to hot-link third-party image hosts. Anything that
+// is not an allow-listed http(s) image URL falls back to a transparent 1x1 PNG.
+func (h *Handler) handleLiveLogo(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		id = strings.TrimSpace(r.URL.Query().Get("channel"))
+	}
+
+	logoURL := ""
+	if id != "" {
+		for _, ch := range live.GetVisibleChannels(r.Context()) {
+			if strings.EqualFold(ch.ID, id) || (!strings.HasPrefix(id, "tv:") && strings.EqualFold(ch.ID, "tv:"+id)) {
+				logoURL = strings.TrimSpace(ch.Logo)
+				break
+			}
+		}
+	}
+
+	if u, err := url.Parse(logoURL); err == nil && u.Host != "" && liveLogoAllowedHosts[strings.ToLower(u.Hostname())] {
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err == nil {
+			req.Header.Set("User-Agent", h.cfg.UserAgent)
+			req.Header.Set("Accept", "image/*")
+			if resp, err := (&http.Client{Timeout: 6 * time.Second}).Do(req); err == nil {
+				defer resp.Body.Close()
+				ct := resp.Header.Get("Content-Type")
+				if resp.StatusCode == http.StatusOK && strings.HasPrefix(ct, "image/") {
+					w.Header().Set("Content-Type", ct)
+					w.Header().Set("Cache-Control", "public, max-age=86400")
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+					w.WriteHeader(http.StatusOK)
+					if r.Method != http.MethodHead {
+						_, _ = io.Copy(w, io.LimitReader(resp.Body, 2*1024*1024))
+					}
+					return
+				}
+			}
+		}
+	}
+
+	// 1x1 transparent PNG keeps channel grids tidy when a logo is unavailable.
+	blank, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(blank)
+	}
+}
+
 func (h *Handler) handleLiveHealth(w http.ResponseWriter, r *http.Request) {
 	channels := live.GetChannels(r.Context())
 	snap := live.GetStreamHealthSnapshot()
@@ -1088,12 +1160,19 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		cleanTitle := strings.ReplaceAll(ch.Name, ",", " ")
+		// BG channels recover their logo from an embedded table of external URLs
+		// (i.imgur.com, wikimedia, …). Players fetch tvg-logo directly, so point
+		// them at our own origin instead of hot-linking third-party hosts.
+		logoURL := strings.TrimSpace(ch.Logo)
+		if strings.HasPrefix(logoURL, "http://") || strings.HasPrefix(logoURL, "https://") {
+			logoURL = fmt.Sprintf("%s/live/logo?id=%s", baseURL, url.QueryEscape(ch.ID))
+		}
 		streamURL := fmt.Sprintf("%s/live/stream?id=%s", baseURL, url.QueryEscape(ch.ID))
 		if preferredSource != "" {
 			streamURL += "&source=" + url.QueryEscape(preferredSource)
 		}
 		sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
-			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, ch.Logo, groupLabel, cleanTitle, streamURL))
+			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, logoURL, groupLabel, cleanTitle, streamURL))
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -2918,9 +2997,9 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     /* ================================================================
-       Atlas v1.1.1 Web UI Polish — Vector Icons, Light Mode Fixes,
-       Discover Feed, Full Media & Radio Tab, Persistent Mini-Player,
-       Skeleton Shimmers, Live EPG & Micro-Interactions
+       Atlas v1.2.0 — Bulgarian Live TV Revamp: seirsanduk scraper that
+       renews signed HLS links, iptv-org BG playlist, real BG channel logos,
+       BG guide matching fixes
        ================================================================ */
     :root {
       --atlas-topbar-bg: rgba(10, 16, 29, 0.82);
@@ -3887,7 +3966,7 @@ const material3HTML = `<!DOCTYPE html>
         <div class="m3-top-brand">
           <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
           <span class="m3-top-title">Atlas</span>
-          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.1.1</span>
+          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.0</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span data-tr="Çevrimiçi" data-en="Online">Çevrimiçi</span>
@@ -6151,7 +6230,8 @@ const material3HTML = `<!DOCTYPE html>
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
       iptv_org_cy: { title: 'iptv-org · Cyprus', sub: 'streams/cy.m3u — BRT ve Kıbrıs FTA yayınları' },
       freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' },
-      bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — discover Bulgarian live channels with refreshed HLS links' }
+      iptv_org_bg: { title: 'iptv-org · Bulgaria', sub: 'streams/bg.m3u — ~85 BG channels: BNT, bTV, Nova, Diema, Max Sport…' },
+      bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand' }
     };
 
     var liveEpgMap = {};

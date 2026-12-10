@@ -6,6 +6,7 @@ import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.DEFAULT_ENABLED_BUILTINS
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.GuardDecision
@@ -18,6 +19,7 @@ import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.StreamHealthSummary
+import app.atlas.server.data.VALID_BUILTIN_PLAYLIST_IDS
 import app.atlas.server.data.ThermalLevel
 import app.atlas.server.data.TlsCertInfo
 import app.atlas.server.data.attachAndroidSettingsToBackup
@@ -218,6 +220,37 @@ class ServerConfigTest {
 
         val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "freetv_bg" }
         assertTrue(bg != null && !bg.defaultEnabled)
+    }
+
+    @Test
+    fun bulgarianSourcesAreOptInAndRetiredScraperIsHidden() {
+        val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "iptv_org_bg" }
+        assertTrue(bg != null && !bg.defaultEnabled)
+        assertTrue("iptv_org_bg" in VALID_BUILTIN_PLAYLIST_IDS)
+
+        // The seirsanduk scraper is the only login-free source with BG-only channels, so
+        // it ships enabled and is rendered as a toggle like any other preset.
+        val seirsanduk = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "bgtv_seirsanduk" }
+        assertTrue(seirsanduk != null && seirsanduk.defaultEnabled)
+        assertTrue("bgtv_seirsanduk" in VALID_BUILTIN_PLAYLIST_IDS)
+        assertTrue("bgtv_seirsanduk" in DEFAULT_ENABLED_BUILTINS)
+
+        val settings = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "iptv_org_bg"))
+        val cfg = settings.toExtraSourcesConfig()
+        assertTrue("iptv_org_bg" in cfg.enabledBuiltins)
+        assertFalse("bgtv_seirsanduk" in cfg.enabledBuiltins)
+
+        // Fresh installs ship the seirsanduk source to the engine.
+        val fresh = ServerSettings().toExtraSourcesConfig()
+        assertTrue("bgtv_seirsanduk" in fresh.enabledBuiltins)
+        // Unknown / stale ids are stripped instead of leaving an invisible source behind.
+        val stale = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "no_such_preset"))
+        assertFalse("no_such_preset" in stale.toExtraSourcesConfig().enabledBuiltins)
+
+        // Every persisted, renderable id survives the round trip.
+        val legacy = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "bgtv_seirsanduk"))
+        assertTrue("bgtv_seirsanduk" in legacy.toExtraSourcesConfig().enabledBuiltins)
+        assertTrue("freetv_tr" in legacy.toExtraSourcesConfig().enabledBuiltins)
     }
 
     @Test

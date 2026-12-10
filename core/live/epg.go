@@ -117,7 +117,7 @@ func EffectiveEPGRegions(cfg ExtraSourcesConfig) []string {
 		switch pid {
 		case "freetv_az", "iptv_org_az":
 			active["az"] = true
-		case "freetv_bg":
+		case "freetv_bg", "iptv_org_bg", bgTVScraperID:
 			active["bg"] = true
 		case "iptv_org_cy":
 			active["cy"] = true
@@ -216,7 +216,7 @@ var explicitEPGAliases = map[string]string{
 	"bnt1": "BNT1.bg", "bnt1hd": "BNT1.bg", "bnt1bulgaria": "BNT1.bg",
 	"bnt2": "BNT2.bg", "bnt2hd": "BNT2.bg",
 	"bnt3": "BNT3.bg", "bnt3hd": "BNT3.bg",
-	"bnt4": "BNT4.bg", "bntworld": "BNT4.bg",
+	"bnt4": "BNT4.bg",
 	"citytv": "CityTV.bg", "city": "CityTV.bg",
 	"euronewsbulgaria": "EuronewsBulgaria.bg", "euronewsbg": "EuronewsBulgaria.bg",
 	"tv1bg": "TV1.bg", "tv1bulgaria": "TV1.bg",
@@ -885,6 +885,10 @@ func GetChannelSchedule(ctx context.Context, channelID string, limit int) []EPGP
 		limit = 20
 	}
 	key := strings.TrimPrefix(strings.TrimSpace(channelID), "tv:")
+	// iptv-org style ids carry a quality marker ("BNT1.bg@SD"); the guide keys never do.
+	if idx := strings.IndexByte(key, '@'); idx > 0 {
+		key = key[:idx]
+	}
 	nowUnix := time.Now().UTC().Unix()
 
 	defaultEPGStore.mu.RLock()
@@ -897,7 +901,11 @@ func GetChannelSchedule(ctx context.Context, channelID string, limit int) []EPGP
 				strings.TrimSuffix(lk, ".tr") == lowKey ||
 				strings.TrimSuffix(lk, ".bg") == lowKey ||
 				strings.TrimSuffix(lk, ".az") == lowKey ||
-				strings.TrimSuffix(lk, ".cy") == lowKey {
+				strings.TrimSuffix(lk, ".cy") == lowKey ||
+				strings.TrimSuffix(lowKey, ".tr") == lk ||
+				strings.TrimSuffix(lowKey, ".bg") == lk ||
+				strings.TrimSuffix(lowKey, ".az") == lk ||
+				strings.TrimSuffix(lowKey, ".cy") == lk {
 				list = v
 				break
 			}

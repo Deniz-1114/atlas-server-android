@@ -156,11 +156,31 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         title = "Free-TV · Bulgaria",
         subtitle = "playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1",
         defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "iptv_org_bg",
+        title = "iptv-org · Bulgaria",
+        subtitle = "streams/bg.m3u — ~85 BG channels: bTV, Nova, Diema, Max Sport…",
+        defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "bgtv_seirsanduk",
+        title = "BG Live TV · Seirsanduk",
+        subtitle = "seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand",
+        defaultEnabled = true
     )
 )
 
 val DEFAULT_ENABLED_BUILTINS: List<String> =
     BUILTIN_PLAYLIST_PRESETS.filter { it.defaultEnabled }.map { it.id }
+
+val VALID_BUILTIN_PLAYLIST_IDS: Set<String> =
+    BUILTIN_PLAYLIST_PRESETS.mapTo(mutableSetOf()) { it.id }
+
+// Presets that exist only in the embedded Go engine. Kept so an id that is not
+// renderable by this app version is still forwarded to the server instead of being
+// silently dropped from the config.
+val SERVER_ONLY_BUILTIN_IDS: Set<String> = emptySet()
 
 val AtlasJson = Json {
     ignoreUnknownKeys = true
@@ -523,7 +543,12 @@ data class ServerSettings(
 
     fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
         includeNewChannels = includeNewExtraChannels,
-        enabledBuiltins = enabledBuiltinPlaylists,
+        // Only forward presets that exist somewhere: rendered by this app version or
+        // known to the embedded engine. Unknown/stale ids are dropped so they cannot
+        // leave an invisible, always-on source behind.
+        enabledBuiltins = enabledBuiltinPlaylists
+            .filter { it in VALID_BUILTIN_PLAYLIST_IDS || it in SERVER_ONLY_BUILTIN_IDS }
+            .distinct(),
         customSources = customM3USources,
         enabledEpgRegions = enabledEpgRegions,
         customEpgUrls = customEpgUrls,

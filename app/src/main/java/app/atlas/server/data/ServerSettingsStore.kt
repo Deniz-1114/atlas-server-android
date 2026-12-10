@@ -63,7 +63,7 @@ class ServerSettingsStore(private val context: Context) {
 
         private val VALID_THEMES = setOf("dark", "light")
         private val VALID_PALETTES = setOf("coral", "ocean", "forest", "violet")
-        private val VALID_BUILTIN_IDS = BUILTIN_PLAYLIST_PRESETS.map { it.id }.toSet()
+        private val VALID_BUILTIN_IDS = VALID_BUILTIN_PLAYLIST_IDS
 
         private val stringListSerializer = ListSerializer(String.serializer())
         private val customListSerializer = ListSerializer(CustomM3USource.serializer())
