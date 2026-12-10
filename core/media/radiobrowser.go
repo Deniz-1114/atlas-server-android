@@ -243,6 +243,23 @@ func rbHTTPClient() *http.Client {
 	}
 }
 
+// rbMirrorEndpoint splits "host[:port]" from an optional "scheme://" prefix.
+// Real mirrors are always bare hosts and therefore HTTPS; the explicit form
+// exists so tests (and any http-only mirror) can be addressed.
+func rbMirrorEndpoint(mirror, path string, query url.Values) (string, string) {
+	scheme := "https"
+	host := mirror
+	if idx := strings.Index(mirror, "://"); idx >= 0 {
+		scheme = mirror[:idx]
+		host = mirror[idx+3:]
+	}
+	endpoint := &url.URL{Scheme: scheme, Host: host, Path: path}
+	if query != nil {
+		endpoint.RawQuery = query.Encode()
+	}
+	return scheme, endpoint.String()
+}
+
 func rbGetJSON(ctx context.Context, path string, query url.Values, out any) error {
 	servers := rbServerPool(ctx)
 	if len(servers) == 0 {
@@ -254,9 +271,9 @@ func rbGetJSON(ctx context.Context, path string, query url.Values, out any) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		endpoint := &url.URL{Scheme: "https", Host: host, Path: path, RawQuery: query.Encode()}
+		_, target := rbMirrorEndpoint(host, path, query)
 		reqCtx, cancel := context.WithTimeout(ctx, radioBrowserTimeout)
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint.String(), nil)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
 		if err != nil {
 			cancel()
 			lastErr = err
@@ -437,14 +454,16 @@ func rbEnsureLoaded() {
 	if rbCatalog.loaded {
 		return
 	}
-	rbCatalog.loaded = true
 	if rbCatalog.country == "" {
 		rbCatalog.country = radioBrowserDefCountry
 	}
 	path := rbCachePath()
 	if path == "" {
+		// No data dir yet. Stay unloaded so a later read (after SetDataDir runs
+		// in a forked process or a restored backup) still picks the cache up.
 		return
 	}
+	rbCatalog.loaded = true
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -495,10 +514,25 @@ func rbPersistLocked(stations []RadioBrowserStation, country string, at time.Tim
 func RadioCatalog() []RadioStation {
 	rbEnsureLoaded()
 	rbCatalog.mu.RLock()
-	defer rbCatalog.mu.RUnlock()
-	out := make([]RadioStation, 0, len(rbCatalog.stations))
-	for _, st := range rbCatalog.stations {
-		out = append(out, rbToRadioStation(st))
+	stations := make([]RadioBrowserStation, len(rbCatalog.stations))
+	copy(stations, rbCatalog.stations)
+	rbCatalog.mu.RUnlock()
+
+	// Hidden directory stations are remembered by ID in the radio state, so the
+	// toggle has to be applied here rather than stored on the cached rows.
+	stateMu.RLock()
+	ensureRadioLoadedLocked()
+	hidden := make(map[string]bool, len(radioState.DisabledBuiltins))
+	for _, id := range radioState.DisabledBuiltins {
+		hidden[id] = true
+	}
+	stateMu.RUnlock()
+
+	out := make([]RadioStation, 0, len(stations))
+	for _, st := range stations {
+		converted := rbToRadioStation(st)
+		converted.Enabled = !hidden[converted.ID]
+		out = append(out, converted)
 	}
 	return out
 }
@@ -554,13 +588,9 @@ func ReloadRadioCatalog() {
 	rbCatalog.loaded = false
 	rbCatalog.stations = nil
 	rbCatalog.fetchedAt = time.Time{}
-	country := rbCatalog.country
 	rbCatalog.mu.Unlock()
-
-	rbCatalog.mu.Lock()
-	rbCatalog.country = country
-	rbCatalog.mu.Unlock()
-
+	// Re-read the cache for whichever data dir is configured now; the country
+	// setting is intentionally preserved.
 	rbEnsureLoaded()
 }
 

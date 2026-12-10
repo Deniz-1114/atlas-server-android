@@ -161,6 +161,12 @@ func TestInternetRadioCRUDAndM3U(t *testing.T) {
 	if !strings.Contains(BuildRadioM3U(), "radio_rb_uuid-a") {
 		t.Fatalf("re-enabled directory station missing from radio.m3u")
 	}
+	// The catalog must report the toggle as well, not just the playlist.
+	for _, st := range ListRadioStations() {
+		if st.ID == "rb_uuid-a" && !st.Enabled {
+			t.Fatalf("catalog still reports rb_uuid-a disabled after re-enabling: %+v", st)
+		}
+	}
 
 	if err := DeleteCustomRadioStation(custom.ID); err != nil {
 		t.Fatalf("DeleteCustomRadioStation failed: %v", err)

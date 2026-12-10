@@ -28,14 +28,15 @@ func fakeMirror(t *testing.T, stations []RadioBrowserStation) *httptest.Server {
 	return srv
 }
 
-// mirrorHost turns an httptest URL into the host form rbGetJSON expects.
+// mirrorHost turns an httptest URL into the mirror form rbGetJSON expects.
+// The explicit "http://" prefix is what lets the client address a plain-HTTP
+// fake; real mirrors are bare hosts and therefore use HTTPS.
 func mirrorHost(t *testing.T, srv *httptest.Server) string {
 	t.Helper()
-	u, err := url.Parse(srv.URL)
-	if err != nil {
+	if _, err := url.Parse(srv.URL); err != nil {
 		t.Fatalf("parse mirror url: %v", err)
 	}
-	return u.Host
+	return srv.URL
 }
 
 func resetRadioBrowserState(t *testing.T) {

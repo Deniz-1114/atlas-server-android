@@ -532,8 +532,7 @@ func TestRadioDirectoryEndpoints(t *testing.T) {
 		]`))
 	}))
 	defer mirror.Close()
-	host := strings.TrimPrefix(mirror.URL, "http://")
-	media.SetRadioBrowserServers([]string{host})
+	media.SetRadioBrowserServers([]string{mirror.URL})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", h.HandleAPI)
@@ -605,13 +604,12 @@ func TestRadioDirectoryEndpoints(t *testing.T) {
 		t.Fatalf("directory stations missing from radio.m3u:\n%s", body)
 	}
 
-	// Import pins the station into the saved list even if the mirror is gone.
-	host2 := host
+	// Import pins the station into the saved list (served from the cache).
 	reqImport := httptest.NewRequest(http.MethodPost, "/api/radio/import/uuid-2", nil)
 	wImport := httptest.NewRecorder()
 	mux.ServeHTTP(wImport, reqImport)
 	if wImport.Code != http.StatusCreated {
-		t.Fatalf("import failed (%d): %s (mirror %s)", wImport.Code, wImport.Body.String(), host2)
+		t.Fatalf("import failed (%d): %s", wImport.Code, wImport.Body.String())
 	}
 	if !strings.Contains(wImport.Body.String(), "example.org/two.mp3") {
 		t.Fatalf("import response missing stream URL: %s", wImport.Body.String())
