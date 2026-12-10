@@ -272,13 +272,13 @@ func rbGetJSON(ctx context.Context, path string, query url.Values, out any) erro
 			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			_, _ = resp.Body.Close()
+			_ = resp.Body.Close()
 			cancel()
 			lastErr = fmt.Errorf("radio-browser %s returned HTTP %d", host, resp.StatusCode)
 			continue
 		}
 		decodeErr := json.NewDecoder(resp.Body).Decode(out)
-		_, _ = resp.Body.Close()
+		_ = resp.Body.Close()
 		cancel()
 		if decodeErr != nil {
 			lastErr = decodeErr
