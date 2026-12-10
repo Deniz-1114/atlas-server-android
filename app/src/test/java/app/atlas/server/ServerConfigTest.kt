@@ -6,6 +6,7 @@ import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
+import app.atlas.server.data.DEFAULT_ENABLED_BUILTINS
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.GuardDecision
