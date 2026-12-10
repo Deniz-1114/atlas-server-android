@@ -85,11 +85,13 @@ type radioBrowserDiskCache struct {
 }
 
 type radioBrowserCatalog struct {
-	mu        sync.RWMutex
-	loaded    bool
-	fetchedAt time.Time
-	country   string
-	stations  []RadioBrowserStation
+	mu         sync.RWMutex
+	loaded     bool
+	loadedPath string    // cache file the in-memory stations came from
+	loadedMod  time.Time // mtime of that file when it was read
+	fetchedAt  time.Time
+	country    string
+	stations   []RadioBrowserStation
 }
 
 var (
@@ -441,29 +443,51 @@ func rbCachePath() string {
 	return filepath.Join(dir, radioBrowserCacheFile)
 }
 
+// rbCacheSignature identifies the current cache file contents. A missing file
+// yields a "<path>|missing" marker so "no cache yet" is distinguishable from an
+// empty but existing one.
+func rbCacheSignature(path string) (string, time.Time) {
+	if path == "" {
+		return "", time.Time{}
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return path + "|missing", time.Time{}
+	}
+	return path, fi.ModTime()
+}
+
+// rbEnsureLoaded refreshes the in-memory catalog from disk when the cache file
+// is missing, new, or changed (another process, a restore, or an earlier
+// refresh in this process). Callers must not hold rbCatalog.mu.
 func rbEnsureLoaded() {
+	path := rbCachePath()
+	curPath, curMod := rbCacheSignature(path)
+
 	rbCatalog.mu.RLock()
-	loaded := rbCatalog.loaded
+	fresh := rbCatalog.loaded && rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod)
 	rbCatalog.mu.RUnlock()
-	if loaded {
+	if fresh {
 		return
 	}
 
 	rbCatalog.mu.Lock()
 	defer rbCatalog.mu.Unlock()
-	if rbCatalog.loaded {
+	if rbCatalog.loaded && rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod) {
 		return
 	}
 	if rbCatalog.country == "" {
 		rbCatalog.country = radioBrowserDefCountry
 	}
-	path := rbCachePath()
+	rbCatalog.loaded = true
+	rbCatalog.loadedPath = curPath
+	rbCatalog.loadedMod = curMod
+	rbCatalog.stations = nil
+	rbCatalog.fetchedAt = time.Time{}
+
 	if path == "" {
-		// No data dir yet. Stay unloaded so a later read (after SetDataDir runs
-		// in a forked process or a restored backup) still picks the cache up.
 		return
 	}
-	rbCatalog.loaded = true
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -481,7 +505,9 @@ func rbEnsureLoaded() {
 	}
 	rbCatalog.stations = stations
 	rbCatalog.fetchedAt = cached.FetchedAt
-	if cached.Country != "" {
+	// The cached country is only used when this process has no opinion yet, so a
+	// country change in Settings is not immediately reverted by the old cache.
+	if rbCatalog.country == "" && cached.Country != "" {
 		rbCatalog.country = cached.Country
 	}
 }
@@ -592,12 +618,13 @@ func RadioCatalogStale() bool {
 func ReloadRadioCatalog() {
 	rbCatalog.mu.Lock()
 	rbCatalog.loaded = false
+	rbCatalog.loadedPath = ""
+	rbCatalog.loadedMod = time.Time{}
 	rbCatalog.stations = nil
 	rbCatalog.fetchedAt = time.Time{}
 	rbCatalog.mu.Unlock()
-	// Re-read the cache for whichever data dir is configured now; the country
-	// setting is intentionally preserved.
-	rbEnsureLoaded()
+	// The next read re-reads whichever cache file the current data dir holds; the
+	// country setting is intentionally preserved.
 }
 
 // RefreshRadioCatalog fetches the directory list for the configured country and
@@ -677,6 +704,7 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 	rbCatalog.stations = stations
 	rbCatalog.fetchedAt = now
 	rbPersistLocked(stations, country, now)
+	rbCatalog.loadedPath, rbCatalog.loadedMod = rbCacheSignature(rbCachePath())
 	rbCatalog.mu.Unlock()
 
 	rbRefreshMu.Lock()
@@ -686,7 +714,14 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 }
 
 // RefreshRadioCatalogAsync kicks a background refresh when the cache is stale.
+// radioBrowserAutoRefreshEnabled lets tests mute the implicit refresh that
+// ListRadioStations() triggers; production keeps it on.
+var radioBrowserAutoRefreshEnabled = true
+
 func RefreshRadioCatalogAsync() {
+	if !radioBrowserAutoRefreshEnabled {
+		return
+	}
 	if !RadioCatalogStale() {
 		return
 	}

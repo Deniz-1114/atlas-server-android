@@ -416,7 +416,14 @@ func hideRadioStationLocked(id string, hidden bool) error {
 		filtered = append(filtered, id)
 	}
 	radioState.DisabledBuiltins = filtered
-	return saveRadioLocked()
+	if err := saveRadioLocked(); err != nil {
+		// Without a writable store the hide cannot survive a restart, but the
+		// in-memory state is updated regardless so the toggle is never a no-op.
+		if dataDirPath != "" {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureRadioLoadedLocked() {

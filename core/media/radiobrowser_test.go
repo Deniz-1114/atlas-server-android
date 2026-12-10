@@ -41,6 +41,10 @@ func mirrorHost(t *testing.T, srv *httptest.Server) string {
 
 func resetRadioBrowserState(t *testing.T) {
 	t.Helper()
+	// ListRadioStations() kicks a background refresh when the cache is stale.
+	// Tests drive refreshes explicitly, so mute the auto-refresh for isolation.
+	radioBrowserAutoRefreshEnabled = false
+	t.Cleanup(func() { radioBrowserAutoRefreshEnabled = true })
 	SetRadioBrowserServers(nil)
 	rbCatalog.mu.Lock()
 	rbCatalog.loaded = false
