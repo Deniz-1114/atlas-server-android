@@ -116,7 +116,66 @@ func CleanGroupName(group string) string {
 	if cleaned == "" {
 		return "Genel Kanallar"
 	}
-	return cleaned
+	return localizeCountryGroup(cleaned)
+}
+
+// Country prefixes used by curated regional presets (e.g. the Bulgarian FTA
+// playlist ships "Bulgaristan · Müzik" style groups). They are kept — not
+// stripped — so the channel keeps its own group instead of falling into the
+// generic "Ekstra ·" bucket, and are rendered in the reader's language.
+var countryGroupPrefixes = []struct{ raw, tr, en string }{
+	{"Bulgaristan", "Bulgaristan", "Bulgaria"},
+	{"Bulgaria", "Bulgaristan", "Bulgaria"},
+}
+
+var (
+	uiLangMu sync.RWMutex
+	uiLang   = "tr"
+)
+
+// SetUILanguage records the interface language so shared catalog labels match the
+// rest of the UI. Only "en" switches to English; everything else stays Turkish,
+// mirroring the web layer's sanitisation.
+func SetUILanguage(lang string) {
+	clean := "tr"
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "en") {
+		clean = "en"
+	}
+	uiLangMu.Lock()
+	uiLang = clean
+	uiLangMu.Unlock()
+}
+
+func isTurkishUILanguage() bool {
+	uiLangMu.RLock()
+	defer uiLangMu.RUnlock()
+	return uiLang != "en"
+}
+
+func localizeCountryGroup(group string) string {
+	lower := strings.ToLower(group)
+	for _, p := range countryGroupPrefixes {
+		prefix := strings.ToLower(p.raw)
+		if !strings.HasPrefix(lower, prefix) {
+			continue
+		}
+		rest := group[len(p.raw):]
+		// Only rewrite a real "Country · Genre" shape so a channel literally
+		// named "Bulgaria ON AIR" is never touched.
+		if rest == "" || (rest[0] != ' ' && rest[0] != '·' && !strings.HasPrefix(strings.TrimSpace(rest), "·")) {
+			return group
+		}
+		rest = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), "·"))
+		display := p.en
+		if isTurkishUILanguage() {
+			display = p.tr
+		}
+		if rest == "" {
+			return display
+		}
+		return display + " · " + rest
+	}
+	return group
 }
 
 func isKoolPlaceholder(u string) bool {

@@ -3,6 +3,8 @@ package web
 import (
 	"strings"
 	"sync"
+
+	"anthology-dav/live"
 )
 
 // UIPrefs stores default Web UI appearance settings synced from the Android host app
@@ -49,6 +51,8 @@ func sanitizeUIPrefs(in UIPrefs) UIPrefs {
 // SetDefaultUIPrefs updates the server-side default Web UI theme, accent palette, and language.
 func SetDefaultUIPrefs(theme, palette, lang string) UIPrefs {
 	clean := sanitizeUIPrefs(UIPrefs{Theme: theme, Palette: palette, Lang: lang})
+	// Curated playlist group labels ("Bulgaristan · Müzik") follow the same language.
+	live.SetUILanguage(clean.Lang)
 	uiPrefsMu.Lock()
 	uiPrefs = clean
 	uiPrefsMu.Unlock()

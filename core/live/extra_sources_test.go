@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -163,4 +164,128 @@ func TestVerifiedLiveBackupsMultiMirror(t *testing.T) {
 	if len(cbcsport) < 2 {
 		t.Fatalf("expected multiple official backup URLs for CBC Sport, got %d", len(cbcsport))
 	}
+}
+
+func TestBGOfficialPresetIsEmbeddedAndWellFormed(t *testing.T) {
+	// The preset must exist and be enabled by default.
+	var preset *ExtraSource
+	for i := range builtinPresets {
+		if builtinPresets[i].ID == BGOfficialSourceID {
+			preset = &builtinPresets[i]
+			break
+		}
+	}
+	if preset == nil {
+		t.Fatalf("built-in preset %q is missing", BGOfficialSourceID)
+	}
+	if !preset.Enabled {
+		t.Fatalf("built-in preset %q should default to enabled", BGOfficialSourceID)
+	}
+	if len(DefaultExtraSourcesConfig().EnabledBuiltins) == 0 {
+		t.Fatalf("default config should enable at least the curated presets")
+	}
+	found := false
+	for _, id := range DefaultExtraSourcesConfig().EnabledBuiltins {
+		if id == BGOfficialSourceID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("default config should enable %q", BGOfficialSourceID)
+	}
+
+	// The embedded copy must be usable with no network access.
+	content, ok := embeddedSourceContent(BGOfficialSourceID)
+	if !ok {
+		t.Fatalf("embedded Bulgarian playlist is missing or has no entries")
+	}
+	entries := parseExtraM3UEntries(content)
+	if len(entries) < 15 {
+		t.Fatalf("expected at least 15 curated Bulgarian channels, got %d", len(entries))
+	}
+
+	seenURL := make(map[string]bool, len(entries))
+	seenName := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.name == "" {
+			t.Fatalf("curated entry has no name: %+v", e)
+		}
+		if seenName[e.name] {
+			t.Fatalf("duplicate curated channel name %q", e.name)
+		}
+		seenName[e.name] = true
+		if len(e.urls) == 0 {
+			t.Fatalf("curated channel %q has no stream URL", e.name)
+		}
+		for _, u := range e.urls {
+			if !strings.HasPrefix(u, "https://") {
+				t.Fatalf("curated channel %q must use HTTPS, got %q", e.name, u)
+			}
+			if seenURL[u] {
+				t.Fatalf("duplicate curated stream URL %q", u)
+			}
+			seenURL[u] = true
+		}
+	}
+
+	// National public broadcaster coverage.
+	wantNames := []string{"BNT 1", "BNT 2", "BNT 3", "BNT 4", "City TV", "TV 1"}
+	for _, want := range wantNames {
+		if !seenName[want] {
+			t.Fatalf("curated playlist is missing expected channel %q", want)
+		}
+	}
+
+	// Pay-TV and IPTV-reseller feeds must never be part of the curated list.
+	forbidden := []string{"diemasport", "maxsport", "btvcinema", "btvcomedy", "213.91.179.28", "vidlink", "vavoo"}
+	lowContent := strings.ToLower(content)
+	for _, bad := range forbidden {
+		if strings.Contains(lowContent, bad) {
+			t.Fatalf("curated playlist must not contain %q (pay-TV / reseller source)", bad)
+		}
+	}
+}
+
+func TestBGOfficialPresetMergesAsNewChannels(t *testing.T) {
+	content, ok := embeddedSourceContent(BGOfficialSourceID)
+	if !ok {
+		t.Fatalf("embedded Bulgarian playlist is missing")
+	}
+
+	merged, backups, added, total := MergeExtraM3U(nil, "Bulgaria · Official FTA", content, true, true)
+	if total == 0 || added == 0 {
+		t.Fatalf("expected curated channels to be added, got total=%d added=%d", total, added)
+	}
+	if len(merged) != added {
+		t.Fatalf("expected %d merged channels, got %d", added, len(merged))
+	}
+
+	for _, ch := range merged {
+		if ch.Lang != "bg" {
+			t.Fatalf("channel %q should carry lang=bg, got %q", ch.Name, ch.Lang)
+		}
+		if !strings.HasPrefix(ch.Group, "Bulgaristan ·") {
+			t.Fatalf("channel %q should keep its localised Bulgarian group, got %q", ch.Name, ch.Group)
+		}
+		if ch.CleanGroup == "" || strings.Contains(ch.CleanGroup, "Ekstra") {
+			t.Fatalf("channel %q lost its real group (%q -> %q)", ch.Name, ch.Group, ch.CleanGroup)
+		}
+		if !strings.HasPrefix(ch.ID, "tv:") {
+			t.Fatalf("channel %q has an unexpected id %q", ch.Name, ch.ID)
+		}
+		if ch.StreamURL == "" {
+			t.Fatalf("channel %q has no primary stream URL", ch.Name)
+		}
+	}
+
+	// Re-merging the same playlist must not duplicate channels.
+	again, moreBackups, moreAdded, _ := MergeExtraM3U(merged, "Bulgaria · Official FTA", content, true, true)
+	if moreAdded != 0 {
+		t.Fatalf("re-merge added %d duplicate channels", moreAdded)
+	}
+	if len(again) != len(merged) {
+		t.Fatalf("re-merge changed channel count: %d -> %d", len(merged), len(again))
+	}
+	_ = backups
+	_ = moreBackups
 }

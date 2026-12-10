@@ -1,0 +1,60 @@
+#EXTM3U
+# Atlas Server — Bulgarian official / free-to-air live TV
+#
+# Curated, hand-verified playlist of Bulgarian channels served straight from
+# broadcaster-controlled or official-network CDNs. No IPTV reseller, no
+# aggregator, no pay-TV: channels that need a subscription (Diema, Diema Sport,
+# MAX Sport, bTV Cinema/Comedy/Story, AXN, Discovery, Nat Geo, Eurosport, ...)
+# are deliberately absent because no legitimate public stream exists for them.
+#
+# Every URL below was fetched and returned a valid HLS master/media playlist at
+# the time of writing. Sources: the broadcasters' own web players (BNT, City TV,
+# TV1, Evrokom, MAGIC TV, THE VOICE, Tiankov Folk, Travel TV), plus maintained
+# open playlists (Free-TV/IPTV, iptv-org).
+#
+# Group titles are localised like the rest of the catalog: Turkish players see
+# "Bulgaristan · <genre>", English players see "Bulgaria · <genre>".
+
+# --- National public broadcaster (BNT) ---
+#EXTINF:-1 tvg-id="BNT1.bg" tvg-name="BNT 1" tvg-logo="https://i.imgur.com/7JU9b5j.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",BNT 1
+https://shift03.isp.bg/BNT1_HD/index.m3u8
+#EXTINF:-1 tvg-id="BNT2.bg" tvg-name="BNT 2" tvg-logo="https://i.imgur.com/FyTUr9Q.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",BNT 2
+https://shift03.isp.bg/BNT2_HD/index.m3u8
+#EXTINF:-1 tvg-id="BNT3.bg" tvg-name="BNT 3" tvg-logo="https://i.imgur.com/pPpSJ4u.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",BNT 3
+https://shift03.isp.bg/BNT3_HD/index.m3u8
+#EXTINF:-1 tvg-id="BNT4.bg" tvg-name="BNT 4" tvg-logo="https://i.imgur.com/Lw8b3yu.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",BNT 4
+https://shift03.isp.bg/BNT4_HD/index.m3u8
+
+# --- Commercial & regional FTA ---
+#EXTINF:-1 tvg-id="City.bg" tvg-name="City TV" tvg-logo="https://i.imgur.com/BjRTbrU.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",City TV
+https://tv.city.bg/play/tshls/citytv/index.m3u8
+#EXTINF:-1 tvg-id="TV1.bg" tvg-name="TV1" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/6/64/Tv1-new.png" tvg-lang="bg" group-title="Bulgaristan · Ulusal",TV 1
+https://tv1.cloudcdn.bg/temp/livestream.m3u8
+#EXTINF:-1 tvg-id="RMTV.bg" tvg-name="RMTV" tvg-lang="bg" group-title="Bulgaristan · Bölgesel",RMTV
+https://transcoder1.bitcare.eu/streaming/rimextv/rmtv.m3u8
+#EXTINF:-1 tvg-id="TVRodina.bg" tvg-name="TV Rodina" tvg-lang="bg" group-title="Bulgaristan · Bölgesel",TV Rodina
+https://shift03.isp.bg/RodinaTV/index.m3u8
+#EXTINF:-1 tvg-id="TVSpravedlivaBulgariya.bg" tvg-name="TV Spravedliva Bulgariya" tvg-lang="bg" group-title="Bulgaristan · Bölgesel",TV Spravedliva Bulgariya
+https://tv.tvsb.bg/112.m3u8
+
+# --- Music ---
+#EXTINF:-1 tvg-id="MagicTV.bg" tvg-name="MAGIC TV" tvg-lang="bg" group-title="Bulgaristan · Müzik",MAGIC TV
+https://bss1.neterra.tv/magictv/magictv.m3u8
+#EXTINF:-1 tvg-id="TheVoice.bg" tvg-name="THE VOICE" tvg-lang="bg" group-title="Bulgaristan · Müzik",THE VOICE
+https://bss1.neterra.tv/thevoice/thevoice.m3u8
+#EXTINF:-1 tvg-id="TiankovFolk.bg" tvg-name="Tiankov Folk" tvg-lang="bg" group-title="Bulgaristan · Müzik",Tiankov Folk
+https://streamer103.neterra.tv/tiankov-folk/live.m3u8
+#EXTINF:-1 tvg-id="TiankovOrientFolk.bg" tvg-name="Tiankov Orient Folk" tvg-lang="bg" group-title="Bulgaristan · Müzik",Tiankov Orient Folk
+https://streamer103.neterra.tv/tiankov-orient/live.m3u8
+#EXTINF:-1 tvg-id="HitMixMusic.bg" tvg-name="Hit Mix Music" tvg-lang="bg" group-title="Bulgaristan · Müzik",Hit Mix Music
+https://hitmix.bg/hls/hitmix.m3u8
+
+# --- Documentary, lifestyle & family ---
+#EXTINF:-1 tvg-id="AgroTV.bg" tvg-name="Agro TV" tvg-lang="bg" group-title="Bulgaristan · Belgesel",Agro TV
+https://restr2.bgtv.bg/agro/hls/agro.m3u8
+#EXTINF:-1 tvg-id="TravelTV.bg" tvg-name="Travel TV" tvg-lang="bg" group-title="Bulgaristan · Belgesel",Travel TV
+https://streamer103.neterra.tv/travel/live.m3u8
+#EXTINF:-1 tvg-id="CodeFashionTV.bg" tvg-name="Code Fashion TV" tvg-lang="bg" group-title="Bulgaristan · Yaşam",Code Fashion TV
+https://cdn2.invivo.bg/Codefashion_5500/index.m3u8
+#EXTINF:-1 tvg-id="HopeChannelBulgaria.bg" tvg-name="Hope Channel Bulgaria" tvg-lang="bg" group-title="Bulgaristan · Yaşam",Hope Channel Bulgaria
+https://hc1.hopetv.bg/live/hopetv_all.smil/playlist.m3u8

@@ -6148,7 +6148,8 @@ const material3HTML = `<!DOCTYPE html>
       freetv_az: { title: 'Free-TV · Azerbaijan', sub: 'playlist_azerbaijan.m3u8 — CBC Sport, AZTV, İctimai TV' },
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
       iptv_org_cy: { title: 'iptv-org · Cyprus', sub: 'streams/cy.m3u — BRT ve Kıbrıs FTA yayınları' },
-      freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' }
+      freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' },
+      bg_official: { title: 'Bulgaria · Official FTA', sub: 'Doğrulanmış resmi/BG FTA kanalları — BNT 1–4, City TV, TV1, MAGIC TV, THE VOICE, Tiankov Folk, Agro TV, Travel TV, Code Fashion' }
     };
 
     var liveEpgMap = {};

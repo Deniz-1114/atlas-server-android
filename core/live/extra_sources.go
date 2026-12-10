@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -18,7 +19,13 @@ import (
 	"time"
 )
 
+//go:embed bg_official.m3u
+var embeddedBGOfficialM3U string
+
 const (
+	// BGOfficialSourceID is the built-in preset carrying the curated Bulgarian
+	// official / free-to-air channel list.
+	BGOfficialSourceID   = "bg_official"
 	extraSourcesFileName = "extra_sources.json"
 	extraCacheTTL        = 15 * time.Minute
 	maxExtraM3UBytes     = 6 * 1024 * 1024
@@ -112,6 +119,16 @@ var builtinPresets = []ExtraSource{
 		Kind:    "builtin",
 		URL:     "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_bulgaria.m3u8",
 		Enabled: false,
+	},
+	{
+		// Curated broadcaster-owned/FTA Bulgarian channels. Served from an embedded
+		// copy so the preset works with no network access, then refreshed from the
+		// repo once it is reachable. Never includes pay-TV or IPTV reseller feeds.
+		ID:      BGOfficialSourceID,
+		Name:    "Bulgaria · Official FTA",
+		Kind:    "builtin",
+		URL:     "https://raw.githubusercontent.com/Deniz-1114/atlas-server-android/main/core/live/bg_official.m3u",
+		Enabled: true,
 	},
 }
 
@@ -587,6 +604,7 @@ func isGenericGroup(g string) bool {
 		low == "other" ||
 		low == "turkey" ||
 		low == "azerbaijan" ||
+		low == "bulgaria" ||
 		low == "cyprus"
 }
 
@@ -874,6 +892,27 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 	return out, backupsAdded, channelsAdded, len(entries)
 }
 
+// embeddedSourceContent returns the in-binary copy of a curated preset, for presets
+// that must work with no network access.
+func embeddedSourceContent(srcID string) (string, bool) {
+	if srcID != BGOfficialSourceID {
+		return "", false
+	}
+	if !strings.Contains(embeddedBGOfficialM3U, "#EXTINF") {
+		return "", false
+	}
+	return embeddedBGOfficialM3U, true
+}
+
+// sourceFallback resolves content for a failed fetch: on-disk cache first, then the
+// embedded curated copy, and only then the original error.
+func sourceFallback(srcID, cachePath string, origErr error) (string, bool, error) {
+	if txt, fromCache, err := readCachedFallback(cachePath, origErr); err == nil {
+		return txt, fromCache, nil
+	}
+	return readEmbeddedFallback(srcID, origErr)
+}
+
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
 	if src.Kind == "file" {
 		if dataDir == "" {
@@ -886,6 +925,13 @@ func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir strin
 			return "", false, err
 		}
 		return string(raw), false, nil
+	}
+
+	// Curated presets ship inside the binary, so their channels are always present.
+	// A forced refresh still goes to the network to pick up any corrections.
+	embedded, hasEmbedded := embeddedSourceContent(src.ID)
+	if hasEmbedded && !forceRefresh {
+		return embedded, true, nil
 	}
 
 	cachePath := ""
@@ -909,28 +955,28 @@ func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir strin
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, src.URL, nil)
 	if err != nil {
-		return readCachedFallback(cachePath, err)
+		return sourceFallback(src.ID, cachePath, err)
 	}
 	req.Header.Set("User-Agent", DefaultUserAgent)
 
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		return readCachedFallback(cachePath, err)
+		return sourceFallback(src.ID, cachePath, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return readCachedFallback(cachePath, fmt.Errorf("HTTP %d", resp.StatusCode))
+		return sourceFallback(src.ID, cachePath, fmt.Errorf("HTTP %d", resp.StatusCode))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxExtraM3UBytes))
 	if err != nil {
-		return readCachedFallback(cachePath, err)
+		return sourceFallback(src.ID, cachePath, err)
 	}
 	txt := string(body)
 	if !strings.Contains(txt, "#EXTINF") {
-		return readCachedFallback(cachePath, fmt.Errorf("playlist has no #EXTINF entries"))
+		return sourceFallback(src.ID, cachePath, fmt.Errorf("playlist has no #EXTINF entries"))
 	}
 
 	if cachePath != "" {
@@ -945,6 +991,14 @@ func readCachedFallback(cachePath string, origErr error) (string, bool, error) {
 		if raw, err := os.ReadFile(cachePath); err == nil && strings.Contains(string(raw), "#EXTINF") {
 			return string(raw), true, nil
 		}
+	}
+	return "", false, origErr
+}
+
+// readEmbeddedFallback is the last resort for presets that ship a curated copy.
+func readEmbeddedFallback(srcID string, origErr error) (string, bool, error) {
+	if embedded, ok := embeddedSourceContent(srcID); ok {
+		return embedded, true, nil
 	}
 	return "", false, origErr
 }
