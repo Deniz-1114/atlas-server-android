@@ -659,12 +659,12 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 		return n, nil
 	}
 
-	rbRefreshMu.Lock()
-	if rbRefreshing {
-		// Another refresh is already running. Wait for it rather than returning a
-		// half-empty catalog, but never longer than the caller's own deadline.
+	// A forced refresh (user pressed refresh, country changed, tests) always
+	// performs its own fetch. It may run alongside an older implicit one; the
+	// sequencing below makes sure the newest request's result is the one kept.
+	// A non-forced caller instead waits for the in-flight refresh.
+	if !force {
 		waitStarted := time.Now()
-		rbRefreshMu.Unlock()
 		for {
 			rbRefreshMu.Lock()
 			running := rbRefreshing
@@ -676,12 +676,13 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 				return radioCatalogLen(), err
 			}
 			if time.Since(waitStarted) > radioBrowserTimeout {
-				break
+				return radioCatalogLen(), nil
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
-		return radioCatalogLen(), nil
 	}
+
+	rbRefreshMu.Lock()
 	rbRefreshing = true
 	refreshStarted := time.Now()
 	rbRefreshSeq++
