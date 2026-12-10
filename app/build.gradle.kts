@@ -8,12 +8,12 @@ plugins {
 val atlasVersionCode: Int = (
     (project.findProperty("ATLAS_VERSION_CODE") as String?)
         ?: System.getenv("ATLAS_VERSION_CODE")
-    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 10200
+    )?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 10201
 
 val atlasVersionName: String = (
     (project.findProperty("ATLAS_VERSION_NAME") as String?)
         ?: System.getenv("ATLAS_VERSION_NAME")
-    )?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: "1.2.0"
+    )?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() } ?: "1.2.1"
 
 val releaseKeystorePath: String? = (
     (project.findProperty("ATLAS_KEYSTORE_PATH") as String?)

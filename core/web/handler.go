@@ -3007,9 +3007,9 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     /* ================================================================
-       Atlas v1.2.0 — Bulgarian Live TV Revamp: seirsanduk scraper that
-       renews signed HLS links, iptv-org BG playlist, real BG channel logos,
-       BG guide matching fixes
+       Atlas v1.2.1 — Internet radio directory: the hardcoded station table is
+       replaced by the Radio Browser directory (country-configurable, 6h
+       on-disk cache, offline-safe) with worldwide search and import
        ================================================================ */
     :root {
       --atlas-topbar-bg: rgba(10, 16, 29, 0.82);
@@ -3976,7 +3976,7 @@ const material3HTML = `<!DOCTYPE html>
         <div class="m3-top-brand">
           <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
           <span class="m3-top-title">Atlas</span>
-          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.0</span>
+          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.1</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span data-tr="Çevrimiçi" data-en="Online">Çevrimiçi</span>
