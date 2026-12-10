@@ -183,9 +183,19 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/media/") && r.Method == http.MethodDelete:
 		h.handleMediaDelete(w, r, strings.TrimPrefix(path, "/media/"))
 	case path == "/radio" && r.Method == http.MethodGet:
-		h.handleRadioList(w, r)
+		h.handleRadioDirectoryList(w, r)
 	case path == "/radio" && r.Method == http.MethodPost:
 		h.handleRadioAdd(w, r)
+	case path == "/radio/browse" && r.Method == http.MethodGet:
+		h.handleRadioBrowse(w, r)
+	case path == "/radio/catalog/refresh" && r.Method == http.MethodPost:
+		h.handleRadioCatalogRefresh(w, r)
+	case path == "/radio/country" && (r.Method == http.MethodGet || r.Method == http.MethodPut || r.Method == http.MethodPost):
+		h.handleRadioCountry(w, r)
+	case strings.HasPrefix(path, "/radio/import/") && r.Method == http.MethodPost:
+		h.handleRadioImport(w, r, strings.TrimPrefix(path, "/radio/import/"))
+	case strings.HasPrefix(path, "/radio/click/") && r.Method == http.MethodPost:
+		h.handleRadioClick(w, r, strings.TrimPrefix(path, "/radio/click/"))
 	case strings.HasPrefix(path, "/radio/") && (r.Method == http.MethodPut || r.Method == http.MethodPost):
 		h.handleRadioUpdate(w, r, strings.TrimPrefix(path, "/radio/"))
 	case strings.HasPrefix(path, "/radio/") && r.Method == http.MethodDelete:
@@ -4358,7 +4368,31 @@ const material3HTML = `<!DOCTYPE html>
               <div class="m3-chips-row" id="mrRadioGenreChips"></div>
             </div>
 
+            <div id="mrRadioCatalogBar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;">
+              <input type="text" id="mrRadioCatalogCountry" class="m3-text-field-input" placeholder="TR / DE / US / ALL" maxlength="5" style="width:120px;height:38px;padding:0 12px;text-transform:uppercase;">
+              <button class="m3-pill-btn m3-ripple-container" onclick="applyWebRadioCountry()" style="height:38px;padding:0 14px;">
+                <span data-tr="Ülke Uygula" data-en="Apply Country">Ülke Uygula</span>
+              </button>
+              <button class="m3-pill-btn m3-ripple-container" onclick="refreshWebRadioCatalog()" style="height:38px;padding:0 14px;">
+                <svg class="atlas-ico atlas-ico-sm" viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                <span data-tr="Kataloğu Yenile" data-en="Refresh Catalog">Kataloğu Yenile</span>
+              </button>
+              <span id="mrRadioCatalogMeta" style="font-size:11.5px;color:var(--md-sys-color-on-surface-variant);"></span>
+            </div>
+
             <div id="mrRadioList" class="atlas-radio-grid"></div>
+
+            <div style="margin-top:18px;">
+              <div style="font-size:12.5px;font-weight:700;color:var(--md-sys-color-on-surface);margin-bottom:8px;" data-tr="Dizinden İstasyon Keşfet" data-en="Discover Stations from the Directory">Dizinden İstasyon Keşfet</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <input type="text" id="mrRadioDiscoverQuery" class="m3-text-field-input" placeholder="jazz, haber, rock…" style="flex:1;min-width:180px;height:38px;padding:0 12px;">
+                <input type="text" id="mrRadioDiscoverCountry" class="m3-text-field-input" placeholder="ALL" maxlength="5" style="width:100px;height:38px;padding:0 12px;text-transform:uppercase;">
+                <button class="m3-pill-btn primary m3-ripple-container" onclick="searchWebRadioDirectory()" style="height:38px;padding:0 16px;">
+                  <span data-tr="Ara" data-en="Search">Ara</span>
+                </button>
+              </div>
+              <div id="mrRadioDiscoverList" class="atlas-radio-grid"></div>
+            </div>
           </div>
 
           <!-- Local Media Sub-Pane -->
@@ -7536,6 +7570,8 @@ const material3HTML = `<!DOCTYPE html>
     // Full-page Media & Radio Tab + Persistent Docked Audio Mini-Player
     var mrActiveSubTab = 'radio';
     var mrRadioStations = [];
+    var mrRadioCatalog = null;
+    var mrRadioDirectoryResults = [];
     var mrActiveRadioGenre = 'all';
     var mrLocalMediaItems = [];
     var mrActiveMediaKind = 'all';
@@ -7891,6 +7927,128 @@ const material3HTML = `<!DOCTYPE html>
       }).join('');
     }
 
+    function renderWebRadioCatalogMeta() {
+      var meta = document.getElementById('mrRadioCatalogMeta');
+      var countryEl = document.getElementById('mrRadioCatalogCountry');
+      var c = mrRadioCatalog || {};
+      if (countryEl && !countryEl.dataset.touched && c.country) {
+        countryEl.value = c.country;
+      }
+      if (!meta) return;
+      var bits = [];
+      if (c.country) bits.push(c.country);
+      if (typeof c.count === 'number') bits.push(c.count + ' ' + t('istasyon', 'stations'));
+      if (typeof c.age_seconds === 'number') {
+        var mins = Math.round(c.age_seconds / 60);
+        bits.push(mins < 60 ? (mins + 'm ' + t('önce', 'ago')) : (Math.round(mins / 60) + 'h ' + t('önce', 'ago')));
+      }
+      if (c.last_error) bits.push('! ' + c.last_error);
+      meta.textContent = bits.join(' · ');
+    }
+
+    async function applyWebRadioCountry() {
+      var el = document.getElementById('mrRadioCatalogCountry');
+      var country = el ? el.value.trim().toUpperCase() : '';
+      if (!country) return;
+      showToast(t('Ülke güncelleniyor…', 'Updating country…'));
+      var res = await fetch('/api/radio/country', {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ country: country })
+      });
+      if (!res.ok) {
+        showToast(t('Ülke güncellenemedi.', 'Could not update country.'), 'warn');
+        return;
+      }
+      var data = await res.json();
+      mrRadioDirectoryResults = [];
+      renderWebRadioDirectoryResults();
+      await loadWebRadioStations();
+      if (data && data.catalog) { mrRadioCatalog = data.catalog; renderWebRadioCatalogMeta(); }
+      showToast(t('Ülke: ', 'Country: ') + (data && data.country ? data.country : country), 'check');
+    }
+
+    async function refreshWebRadioCatalog() {
+      showToast(t('Radyo kataloğu yenileniyor…', 'Refreshing radio catalog…'));
+      var res = await fetch('/api/radio/catalog/refresh', {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok) {
+        showToast(t('Katalog yenilenemedi.', 'Catalog refresh failed.'), 'warn');
+        if (data && data.catalog) { mrRadioCatalog = data.catalog; renderWebRadioCatalogMeta(); }
+        return;
+      }
+      mrRadioCatalog = data ? data.catalog : null;
+      await loadWebRadioStations();
+      if (mrRadioCatalog) renderWebRadioCatalogMeta();
+      showToast(t('Katalog yenilendi: ', 'Catalog refreshed: ') + ((data && data.count) || 0), 'check');
+    }
+
+    function renderWebRadioDirectoryResults() {
+      var listEl = document.getElementById('mrRadioDiscoverList');
+      if (!listEl) return;
+      if (!mrRadioDirectoryResults.length) { listEl.innerHTML = ''; return; }
+      listEl.innerHTML = mrRadioDirectoryResults.map(function(st) {
+        var meta = [st.genre, st.codec, st.bitrate ? (st.bitrate + ' kbps') : ''].filter(function(x) { return !!x; }).join(' · ');
+        return '<div class="atlas-radio-card">' +
+          '<div style="flex:1;min-width:0;">' +
+            '<div style="font-size:13.5px;font-weight:700;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtmlAtlas(st.name) +
+              (st.country ? ' <span style="opacity:0.65;font-size:11px;font-weight:500;">· ' + escapeHtmlAtlas(st.country) + '</span>' : '') +
+            '</div>' +
+            '<div style="font-size:11.5px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">' + escapeHtmlAtlas(meta) + '</div>' +
+          '</div>' +
+          '<button class="m3-pill-btn primary m3-ripple-container" style="flex:none;height:30px;padding:0 12px;font-size:11.5px;" onclick="importWebRadioStation(\'' + escapeHtmlAtlas(st.stationuuid) + '\')">' + t('Ekle', 'Add') + '</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    async function searchWebRadioDirectory() {
+      var qEl = document.getElementById('mrRadioDiscoverQuery');
+      var cEl = document.getElementById('mrRadioDiscoverCountry');
+      var q = qEl ? qEl.value.trim() : '';
+      var country = cEl ? cEl.value.trim().toUpperCase() : '';
+      if (!q && !country) {
+        showToast(t('Aramak için bir tür veya ülke girin.', 'Enter a search term or country.'), 'warn');
+        return;
+      }
+      var listEl = document.getElementById('mrRadioDiscoverList');
+      if (listEl) listEl.innerHTML = renderLiveSkeletons(3);
+      var params = new URLSearchParams();
+      if (q) params.set('q', q);
+      params.set('country', country || 'ALL');
+      params.set('limit', '60');
+      try {
+        var res = await fetch('/api/radio/browse?' + params.toString(), { headers: authHeaders() });
+        var data = await res.json();
+        mrRadioDirectoryResults = (data && data.stations) ? data.stations : [];
+        renderWebRadioDirectoryResults();
+        if (!mrRadioDirectoryResults.length) {
+          if (listEl) listEl.innerHTML = '<div class="m3-empty-state" style="grid-column:1/-1;padding:24px;">' + t('Eşleşen istasyon yok.', 'No stations matched.') + '</div>';
+        }
+      } catch (e) {
+        if (listEl) listEl.innerHTML = '<div style="color:var(--md-sys-color-error);font-size:12.5px;padding:18px;">' + t('Dizin araması başarısız.', 'Directory search failed.') + '</div>';
+      }
+    }
+
+    async function importWebRadioStation(uuid) {
+      if (!uuid) return;
+      var res = await fetch('/api/radio/import/' + encodeURIComponent(uuid), {
+        method: 'POST',
+        headers: authHeaders()
+      });
+      if (!res.ok) {
+        showToast(t('İstasyon eklenemedi.', 'Could not add station.'), 'warn');
+        return;
+      }
+      mrRadioDirectoryResults = mrRadioDirectoryResults.filter(function(st) { return st.stationuuid !== uuid; });
+      renderWebRadioDirectoryResults();
+      await loadWebRadioStations();
+      showToast(t('İstasyon eklendi.', 'Station added.'), 'check');
+    }
+
     async function loadWebRadioStations() {
       var listEl = document.getElementById('mrRadioList');
       if (!listEl) return;
@@ -7899,6 +8057,8 @@ const material3HTML = `<!DOCTYPE html>
         var res = await fetch('/api/radio', { headers: authHeaders() });
         var data = await res.json();
         mrRadioStations = (data && data.stations) ? data.stations : [];
+        mrRadioCatalog = (data && data.catalog) ? data.catalog : mrRadioCatalog;
+        renderWebRadioCatalogMeta();
         var cnt = document.getElementById('mrRadioCountBadge');
         if (cnt) cnt.textContent = String(mrRadioStations.length);
         var ovR = document.getElementById('ovRadioCount');

@@ -296,7 +296,8 @@ data class AndroidBackupSettings(
     @SerialName("max_battery_temp_c") val maxBatteryTempC: Int = 45,
     @SerialName("low_battery_guard_enabled") val lowBatteryGuardEnabled: Boolean = false,
     @SerialName("min_battery_percent") val minBatteryPercent: Int = 15,
-    @SerialName("extra_media_dir") val extraMediaDir: String = ""
+    @SerialName("extra_media_dir") val extraMediaDir: String = "",
+    @SerialName("radio_country") val radioCountry: String = "TR"
 )
 
 @Serializable
@@ -348,8 +349,21 @@ data class RadioStationItem(
     val url: String = "",
     val logo: String = "",
     val builtin: Boolean = false,
-    val enabled: Boolean = true
-)
+    val enabled: Boolean = true,
+    @SerialName("stationuuid") val stationUuid: String = "",
+    val homepage: String = "",
+    val codec: String = "",
+    val bitrate: Int = 0,
+    val votes: Int = 0
+) {
+    /** Short secondary line: codec · bitrate · votes, blanks omitted. */
+    val subtitle: String
+        get() = listOfNotNull(
+            codec.takeIf { it.isNotBlank() },
+            if (bitrate > 0) "$bitrate kbps" else null,
+            if (votes > 0) "$votes votes" else null
+        ).joinToString(" · ")
+}
 
 enum class ThermalLevel(val severity: Int) {
     NORMAL(0),
@@ -515,7 +529,8 @@ data class ServerSettings(
     val maxBatteryTempC: Int = 45,
     val lowBatteryGuardEnabled: Boolean = false,
     val minBatteryPercent: Int = 15,
-    val extraMediaDir: String = ""
+    val extraMediaDir: String = "",
+    val radioCountry: String = "TR"
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"
@@ -579,6 +594,7 @@ data class ServerSettings(
         maxBatteryTempC = maxBatteryTempC,
         lowBatteryGuardEnabled = lowBatteryGuardEnabled,
         minBatteryPercent = minBatteryPercent,
+        radioCountry = radioCountry,
         extraMediaDir = extraMediaDir
     )
 }

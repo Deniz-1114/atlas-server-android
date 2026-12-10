@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLocalMediaUploadListM3UAndDelete(t *testing.T) {
@@ -73,13 +74,52 @@ func TestLocalMediaUploadListM3UAndDelete(t *testing.T) {
 	}
 }
 
+
+// seedRadioCatalog writes a directory cache so radio tests never touch the network.
+func seedRadioCatalog(t *testing.T, dir string, stations ...RadioBrowserStation) {
+	t.Helper()
+	SetRadioBrowserAutoRefresh(false)
+	t.Cleanup(func() { SetRadioBrowserAutoRefresh(true) })
+	SetDataDir(dir)
+	SetDefaultRadioCountry("TR")
+	rbCatalog.mu.Lock()
+	rbCatalog.loaded = true
+	rbCatalog.country = "TR"
+	rbCatalog.stations = stations
+	rbCatalog.fetchedAt = time.Now()
+	rbCatalog.mu.Unlock()
+	t.Cleanup(func() {
+		rbCatalog.mu.Lock()
+		rbCatalog.loaded = false
+		rbCatalog.stations = nil
+		rbCatalog.fetchedAt = time.Time{}
+		rbCatalog.mu.Unlock()
+	})
+}
+
+func radioTestStation(uuid, name, stream string) RadioBrowserStation {
+	return RadioBrowserStation{
+		UUID:        uuid,
+		Name:        name,
+		URL:         stream,
+		URLResolved: stream,
+		Tags:        "pop,turkish",
+		CountryCode: "TR",
+		Codec:       "MP3",
+		Bitrate:     128,
+	}
+}
+
 func TestInternetRadioCRUDAndM3U(t *testing.T) {
 	tmp := t.TempDir()
-	SetDataDir(tmp)
+	seedRadioCatalog(t, tmp, radioTestStation("uuid-a", "Catalog A", "https://example.org/a.mp3"))
 
 	initial := ListRadioStations()
-	if len(initial) != len(BuiltinRadioStations) {
-		t.Fatalf("expected %d built-in stations, got %d", len(BuiltinRadioStations), len(initial))
+	if len(initial) != 1 || initial[0].ID != "rb_uuid-a" || !initial[0].Builtin || !initial[0].Enabled {
+		t.Fatalf("unexpected catalog stations: %+v", initial)
+	}
+	if initial[0].Genre == "" || initial[0].Genre == "Radio" {
+		t.Fatalf("expected a genre derived from directory tags, got %q", initial[0].Genre)
 	}
 
 	// Reject non-HTTP(S) URLs
@@ -95,24 +135,39 @@ func TestInternetRadioCRUDAndM3U(t *testing.T) {
 		t.Fatalf("unexpected custom station: %+v", custom)
 	}
 
-	// Disable a built-in station
+	// Hide a directory station
 	off := false
-	if _, err := UpdateRadioStation("trt_fm", &off, "", "", "", ""); err != nil {
-		t.Fatalf("disable built-in failed: %v", err)
+	if _, err := UpdateRadioStation("rb_uuid-a", &off, "", "", "", ""); err != nil {
+		t.Fatalf("hiding directory station failed: %v", err)
 	}
-	// Cannot delete a built-in station
-	if err := DeleteCustomRadioStation("trt_fm"); err == nil {
-		t.Fatalf("expected error deleting built-in station")
+	// Directory stations cannot be deleted
+	if err := DeleteCustomRadioStation("rb_uuid-a"); err == nil {
+		t.Fatalf("expected error deleting directory station")
 	}
 
 	// Reload from disk and verify persistence
 	ReloadRadioState()
 	m3u := BuildRadioM3U()
-	if strings.Contains(m3u, "radio_trt_fm") {
-		t.Fatalf("disabled station trt_fm should be excluded from radio.m3u")
+	if strings.Contains(m3u, "radio_rb_uuid-a") {
+		t.Fatalf("hidden directory station should be excluded from radio.m3u:\n%s", m3u)
 	}
 	if !strings.Contains(m3u, "https://example.org/jazz.mp3") || !strings.Contains(m3u, `radio="true"`) {
 		t.Fatalf("custom station missing from radio.m3u:\n%s", m3u)
+	}
+
+	// Re-enabling brings it back
+	on := true
+	if _, err := UpdateRadioStation("rb_uuid-a", &on, "", "", "", ""); err != nil {
+		t.Fatalf("re-enabling directory station failed: %v", err)
+	}
+	if !strings.Contains(BuildRadioM3U(), "radio_rb_uuid-a") {
+		t.Fatalf("re-enabled directory station missing from radio.m3u")
+	}
+	// The catalog must report the toggle as well, not just the playlist.
+	for _, st := range ListRadioStations() {
+		if st.ID == "rb_uuid-a" && !st.Enabled {
+			t.Fatalf("catalog still reports rb_uuid-a disabled after re-enabling: %+v", st)
+		}
 	}
 
 	if err := DeleteCustomRadioStation(custom.ID); err != nil {
@@ -120,52 +175,5 @@ func TestInternetRadioCRUDAndM3U(t *testing.T) {
 	}
 	if strings.Contains(BuildRadioM3U(), "example.org/jazz.mp3") {
 		t.Fatalf("deleted custom station should not appear in radio.m3u")
-	}
-}
-
-func TestBuiltinRadioStationCatalogIsValid(t *testing.T) {
-	if len(BuiltinRadioStations) < 30 {
-		t.Fatalf("expected a broad built-in radio catalog, got %d stations", len(BuiltinRadioStations))
-	}
-	seenIDs := make(map[string]bool, len(BuiltinRadioStations))
-	seenURLs := make(map[string]bool, len(BuiltinRadioStations))
-	trCount := 0
-	for _, st := range BuiltinRadioStations {
-		if st.ID == "" || st.Name == "" || st.Genre == "" || st.Country == "" {
-			t.Fatalf("built-in station has empty required field: %+v", st)
-		}
-		if seenIDs[st.ID] {
-			t.Fatalf("duplicate built-in station id %q", st.ID)
-		}
-		seenIDs[st.ID] = true
-		if seenURLs[st.URL] {
-			t.Fatalf("duplicate built-in stream URL %q (id %q)", st.URL, st.ID)
-		}
-		seenURLs[st.URL] = true
-		if !isValidRadioURL(st.URL) {
-			t.Fatalf("built-in station %q has an invalid stream URL %q", st.ID, st.URL)
-		}
-		if !strings.HasPrefix(st.URL, "https://") {
-			t.Fatalf("built-in station %q must use HTTPS, got %q", st.ID, st.URL)
-		}
-		if !st.Builtin || !st.Enabled {
-			t.Fatalf("built-in station %q should start builtin and enabled: %+v", st.ID, st)
-		}
-		if st.Country == "TR" {
-			trCount++
-		}
-	}
-	if trCount < 25 {
-		t.Fatalf("expected at least 25 Turkish stations, got %d", trCount)
-	}
-	for _, wantID := range []string{
-		"trt_fm", "trt_radyo1", "trt_radyo3", "trt_turku", "trt_nagme",
-		"trt_radyo_haber", "trt_antalya", "trt_gap",
-		"kral_fm", "kral_pop", "powerturk", "powerpop", "fenomen",
-		"radyo_turkuvaz", "number_one_fm", "metro_fm", "kafa_radyo",
-	} {
-		if !seenIDs[wantID] {
-			t.Fatalf("missing expected Turkish built-in station %q", wantID)
-		}
 	}
 }

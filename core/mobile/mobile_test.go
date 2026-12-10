@@ -1,6 +1,7 @@
 package mobile
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -109,8 +110,20 @@ func TestTier4TLSAdminTokenMediaAndRadioBindings(t *testing.T) {
 	if err != nil || !strings.Contains(stJSON, `"Test Ambient"`) {
 		t.Fatalf("AddRadioStation failed: err=%v json=%s", err, stJSON)
 	}
-	if err := SetRadioStationEnabled(tmp, "trt_fm", false); err != nil {
+	// The catalog is a directory now, so the toggle target is a saved station
+	// (directory stations are addressed as "rb_<stationuuid>" and may be hidden
+	// before any catalog has ever been fetched).
+	var added struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(stJSON), &added); err != nil || added.ID == "" {
+		t.Fatalf("AddRadioStation returned no id: err=%v json=%s", err, stJSON)
+	}
+	if err := SetRadioStationEnabled(tmp, added.ID, false); err != nil {
 		t.Fatalf("SetRadioStationEnabled failed: %v", err)
+	}
+	if err := SetRadioStationEnabled(tmp, "rb_not-yet-cached", false); err != nil {
+		t.Fatalf("hiding an uncached directory station should succeed: %v", err)
 	}
 	stations := ListRadioStations(tmp)
 	if !strings.Contains(stations, "Test Ambient") {

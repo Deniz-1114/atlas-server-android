@@ -260,6 +260,9 @@ fun AtlasServerScreen() {
     var backupBusy by remember { mutableStateOf(false) }
     var includeCredsInBackup by remember { mutableStateOf(false) }
     var pendingExportLogs by remember { mutableStateOf("") }
+    var radioDiscoverResults by remember { mutableStateOf<List<RadioStationItem>>(emptyList()) }
+    var radioDiscoverBusy by remember { mutableStateOf(false) }
+    var refreshRadioCatalogBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.themeMode, settings.colorPalette) {
         AtlasServerService.syncUiPrefs(
@@ -1034,6 +1037,124 @@ fun AtlasServerScreen() {
                                             showMessage(context.getString(R.string.radio_deleted, st.name))
                                         } catch (e: Exception) {
                                             showMessage(context.getString(R.string.radio_action_failed, e.message ?: "error"))
+                                        }
+                                    }
+                                },
+                                radioCountry = settings.radioCountry,
+                                onRadioCountryChange = { country ->
+                                    scope.launch {
+                                        app.settings.updateRadioCountry(country)
+                                        withContext(Dispatchers.IO) {
+                                            AtlasServerService.setRadioCountry(country)
+                                        }
+                                        refreshRadioCatalogBusy = true
+                                        try {
+                                            val statusJson = withContext(Dispatchers.IO) {
+                                                AtlasServerService.refreshRadioCatalog(context)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                            showMessage(
+                                                context.getString(
+                                                    R.string.radio_catalog_refreshed,
+                                                    radioStations.size
+                                                )
+                                            )
+                                            if (statusJson == null) {
+                                                showMessage(
+                                                    context.getString(
+                                                        R.string.radio_catalog_refresh_failed,
+                                                        "unavailable"
+                                                    )
+                                                )
+                                            }
+                                        } finally {
+                                            refreshRadioCatalogBusy = false
+                                        }
+                                    }
+                                },
+                                onRefreshRadioCatalog = {
+                                    scope.launch {
+                                        refreshRadioCatalogBusy = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.refreshRadioCatalog(context)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                            showMessage(
+                                                context.getString(
+                                                    R.string.radio_catalog_refreshed,
+                                                    radioStations.size
+                                                )
+                                            )
+                                        } catch (e: Exception) {
+                                            showMessage(
+                                                context.getString(
+                                                    R.string.radio_catalog_refresh_failed,
+                                                    e.message ?: "error"
+                                                )
+                                            )
+                                        } finally {
+                                            refreshRadioCatalogBusy = false
+                                        }
+                                    }
+                                },
+                                refreshRadioCatalogBusy = refreshRadioCatalogBusy,
+                                radioDiscoverResults = radioDiscoverResults,
+                                radioDiscoverBusy = radioDiscoverBusy,
+                                onSearchRadioDiscover = { query ->
+                                    scope.launch {
+                                        radioDiscoverBusy = true
+                                        try {
+                                            val results = withContext(Dispatchers.IO) {
+                                                AtlasServerService.browseRadioStations(
+                                                    context,
+                                                    country = "ALL",
+                                                    tag = "",
+                                                    query = query
+                                                )
+                                            }
+                                            radioDiscoverResults = results
+                                            if (results.isEmpty()) {
+                                                showMessage(context.getString(R.string.radio_discover_empty))
+                                            }
+                                        } catch (e: Exception) {
+                                            showMessage(
+                                                context.getString(
+                                                    R.string.radio_catalog_refresh_failed,
+                                                    e.message ?: "error"
+                                                )
+                                            )
+                                        } finally {
+                                            radioDiscoverBusy = false
+                                        }
+                                    }
+                                },
+                                onImportRadioStation = { st ->
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                AtlasServerService.importRadioStation(context, st.stationUuid)
+                                            }
+                                            radioStations = withContext(Dispatchers.IO) {
+                                                AtlasServerService.listRadioStations(context)
+                                            }
+                                            radioDiscoverResults = radioDiscoverResults.filterNot {
+                                                it.stationUuid == st.stationUuid
+                                            }
+                                            showMessage(
+                                                context.getString(R.string.radio_discover_imported, st.name)
+                                            )
+                                        } catch (e: Exception) {
+                                            showMessage(
+                                                context.getString(
+                                                    R.string.radio_action_failed,
+                                                    e.message ?: "error"
+                                                )
+                                            )
                                         }
                                     }
                                 },

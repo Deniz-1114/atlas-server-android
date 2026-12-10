@@ -258,6 +258,7 @@ class AtlasServerService : Service() {
             Mobile.setAdminToken(settings.effectiveAdminToken)
             Mobile.setTLSConfig(settings.tlsEnabled)
             Mobile.setExtraMediaDir(settings.extraMediaDir.trim())
+            Mobile.setRadioCountry(settings.radioCountry)
             syncUiPrefs(
                 themeMode = settings.themeMode,
                 colorPalette = settings.colorPalette,
@@ -985,6 +986,47 @@ class AtlasServerService : Service() {
 
         fun deleteRadioStation(context: Context, id: String) {
             Mobile.deleteRadioStation(context.filesDir.absolutePath, id)
+        }
+
+        /** Sets which country feeds the built-in radio catalog and refreshes it. */
+        fun setRadioCountry(country: String) {
+            runCatching { Mobile.setRadioCountry(country) }
+        }
+
+        /** Forces a radio catalog refresh; returns the engine status JSON or null. */
+        fun refreshRadioCatalog(context: Context): String? = runCatching {
+            Mobile.refreshRadioCatalog(context.filesDir.absolutePath).ifBlank { null }
+        }.getOrNull()
+
+        /** Searches the radio directory; returns [] on failure. */
+        fun browseRadioStations(
+            context: Context,
+            country: String,
+            tag: String,
+            query: String,
+            limit: Int = 60
+        ): List<RadioStationItem> = runCatching {
+            val raw = Mobile.browseRadioStations(
+                context.filesDir.absolutePath,
+                country.trim(),
+                tag.trim(),
+                query.trim(),
+                limit.toLong()
+            )
+            if (raw.isBlank()) emptyList()
+            else AtlasJson.decodeFromString(radioListSerializer, raw)
+        }.getOrDefault(emptyList())
+
+        /** Pins a directory station into the saved radio list. */
+        fun importRadioStation(context: Context, uuid: String): RadioStationItem? = runCatching {
+            val raw = Mobile.importRadioStation(context.filesDir.absolutePath, uuid)
+            if (raw.isBlank()) null
+            else AtlasJson.decodeFromString(RadioStationItem.serializer(), raw)
+        }.getOrNull()
+
+        /** Reports a play to the radio directory (fire-and-forget popularity signal). */
+        fun reportRadioClick(uuid: String) {
+            runCatching { Mobile.reportRadioClick(uuid) }
         }
     }
 }
