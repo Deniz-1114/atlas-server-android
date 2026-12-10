@@ -596,7 +596,15 @@ func UpdateRadioStation(id string, enabled *bool, name, genre, country, streamUR
 				return st, nil
 			}
 		}
-		return RadioStation{}, os.ErrNotExist
+		// The station is not in the cached catalog (never fetched yet, or it
+		// dropped out of the directory). The hide was still recorded, so report
+		// success with the metadata we can honestly provide rather than failing
+		// the toggle.
+		entry := RadioStation{ID: id, UUID: strings.TrimPrefix(id, "rb_"), Enabled: true}
+		if enabled != nil {
+			entry.Enabled = *enabled
+		}
+		return entry, nil
 	}
 
 	stateMu.Lock()

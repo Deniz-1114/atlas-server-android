@@ -118,6 +118,13 @@ func SetRadioBrowserServers(servers []string) {
 	rbServers = nil
 	rbServerAt = time.Time{}
 	rbServerMu.Unlock()
+	// Tests pin a mirror to stay off the network. The radio catalog is process
+	// global, so once anything has pointed it at explicit mirrors the automatic
+	// background refresh must stay quiet for the rest of the run: a stray
+	// in-flight fetch could otherwise race a later test's explicit refresh.
+	if len(servers) > 0 {
+		radioBrowserAutoRefreshEnabled = false
+	}
 }
 
 // DefaultRadioCountry returns the configured country filter (ISO 3166-1 alpha-2).
@@ -747,6 +754,13 @@ var radioBrowserAutoRefreshEnabled = true
 // mirrors observe a single, deterministic request.
 func SetRadioBrowserAutoRefresh(enabled bool) {
 	radioBrowserAutoRefreshEnabled = enabled
+}
+
+// ResetRadioBrowserForTest clears the cached catalog and mutes the implicit
+// background refresh so a test can drive the directory deterministically.
+func ResetRadioBrowserForTest() {
+	SetRadioBrowserAutoRefresh(false)
+	ReloadRadioCatalog()
 }
 
 func RefreshRadioCatalogAsync() {

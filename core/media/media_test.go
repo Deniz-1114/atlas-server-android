@@ -78,8 +78,8 @@ func TestLocalMediaUploadListM3UAndDelete(t *testing.T) {
 // seedRadioCatalog writes a directory cache so radio tests never touch the network.
 func seedRadioCatalog(t *testing.T, dir string, stations ...RadioBrowserStation) {
 	t.Helper()
-	radioBrowserAutoRefreshEnabled = false
-	t.Cleanup(func() { radioBrowserAutoRefreshEnabled = true })
+	SetRadioBrowserAutoRefresh(false)
+	t.Cleanup(func() { SetRadioBrowserAutoRefresh(true) })
 	SetDataDir(dir)
 	SetDefaultRadioCountry("TR")
 	rbCatalog.mu.Lock()
