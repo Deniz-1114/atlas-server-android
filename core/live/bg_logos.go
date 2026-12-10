@@ -2,6 +2,7 @@ package live
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -9,9 +10,13 @@ import (
 //
 // Neither iptv-org's bg.m3u nor Free-TV's playlist_bulgaria.m3u8 carries tvg-logo
 // attributes, so every Bulgarian channel used to fall back to the generic Atlas
-// tile. These URLs come from the iptv-org database (data/logos.csv, in_use=true),
-// keyed by the same tvg-id the playlists use, and only raster formats are kept
-// because the Web UI, ExoPlayer and Android's Coil all handle SVG inconsistently.
+// tile. These URLs come from the iptv-org database (data/logos.csv, in_use=TRUE),
+// keyed by the same tvg-id the playlists use.
+//
+// Only genuinely raster images are kept: rows whose format is SVG, and rows that
+// claim PNG but serve a .svg path, are dropped because the Web UI, ExoPlayer and
+// Android's Coil all handle SVG inconsistently. Those channels stay on the
+// default tile (7 of the 85 iptv-org BG entries have no logo at all).
 //
 // Sources that do publish logos (the seirsanduk scraper, custom playlists) always
 // win: this is only a fallback applied where the playlist left the logo empty.
@@ -43,10 +48,8 @@ var bgChannelLogos = map[string]string{
 	"DisneyChannel.bg": "https://i.imgur.com/UxrAiAe.png",
 	"EuronewsBulgaria.bg": "https://i.imgur.com/RrQVoOg.png",
 	"H2.bg": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c9/History2_logo_%282022%29.svg/500px-History2_logo_%282022%29.svg.png",
-	"History.bg": "https://static.wikia.nocookie.net/logopedia/images/9/9f/History_2021_%28Flat%29.svg/revision/latest?cb=20220530070539",
 	"HitMixMusic.bg": "https://i.imgur.com/Gbaxq6P.png",
 	"HopeChannelBulgaria.bg": "https://i.imgur.com/bxzeEML.png",
-	"ID.bg": "https://static.wikia.nocookie.net/logopedia/images/2/21/Investigation_Discovery_%28No_Excuse_For_Abuse%29.svg/revision/latest?cb=20261123012003",
 	"Kanal0.bg": "https://i.imgur.com/mycxET5.jpg",
 	"KinoNova.bg": "https://i.imgur.com/hMqEY0J.png",
 	"LightChannel.bg": "https://i.imgur.com/S3Fbf8T.png",
@@ -77,9 +80,6 @@ var bgChannelLogos = map[string]string{
 	"TiankovFolk.bg": "https://i.imgur.com/VKY4q64.png",
 	"TiankovOrientFolk.bg": "https://i.imgur.com/33LexyP.png",
 	"TravelTV.bg": "https://i.imgur.com/5xllfed.png",
-	"ViasatExplore.bg": "https://upload.wikimedia.org/wikipedia/commons/7/71/Viasat_Explore_2026.svg",
-	"ViasatHistory.bg": "https://upload.wikimedia.org/wikipedia/commons/9/9e/Viasat_History_2026.svg",
-	"ViasatKino.ua": "https://upload.wikimedia.org/wikipedia/commons/2/2b/Viasat_Kino_Logo_2025.svg",
 	"ViasatNature.bg": "https://upload.wikimedia.org/wikipedia/commons/2/24/Cropped-viasat-nature.png",
 	"VivacomArena.bg": "https://i.imgur.com/M7QKnH3.png",
 	"bTV.bg": "https://i.imgur.com/l47z7gw.png",
@@ -89,8 +89,31 @@ var bgChannelLogos = map[string]string{
 	"bTVLady.bg": "https://i.imgur.com/rXBPJ1e.png",
 }
 
+// bgLogoKey normalises a channel id or name for the logo table: no @quality
+// marker, no country suffix, no trailing quality token, alphanumerics only.
+// "BNT 1 HD", "tv:BNT1.bg@SD" and "bnt-1-hd" all collapse to "bnt1".
+func bgLogoKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(s, '@'); idx > 0 {
+		s = s[:idx]
+	}
+	s = strings.TrimPrefix(s, "tv:")
+	low := strings.ToLower(s)
+	if idx := strings.IndexByte(low, '.'); idx > 0 {
+		low = low[:idx]
+	}
+	low = bgLogoQualitySuffixRE.ReplaceAllString(low, "")
+	return bgLogoNonAlnumRE.ReplaceAllString(low, "")
+}
+
+var (
+	bgLogoQualitySuffixRE = regexp.MustCompile(`(?:fhd|uhd|hd|sd)$`)
+	bgLogoNonAlnumRE      = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
 // bgChannelLogo returns a logo URL for a channel id/name, or "" when unknown.
-// Lookup order: exact id, id with the .bg country suffix, then a name match.
+// Lookup order: exact id, id with the .bg country suffix, then a normalised
+// match against the table keys so display names ("Nova News") also resolve.
 func bgChannelLogo(keys ...string) string {
 	for _, raw := range keys {
 		key := strings.TrimSpace(raw)
@@ -109,8 +132,26 @@ func bgChannelLogo(keys ...string) string {
 			}
 		}
 	}
+	for _, raw := range keys {
+		if norm := bgLogoKey(raw); norm != "" {
+			if u, ok := bgLogosByKey[norm]; ok {
+				return u
+			}
+		}
+	}
 	return ""
 }
+
+// bgLogosByKey is the normalised index over bgChannelLogos, built once at init.
+var bgLogosByKey = func() map[string]string {
+	out := make(map[string]string, len(bgChannelLogos))
+	for id, u := range bgChannelLogos {
+		if key := bgLogoKey(id); key != "" {
+			out[key] = u
+		}
+	}
+	return out
+}()
 
 // bgChannelLogoFor resolves a logo for an already-built channel, preferring a
 // playlist-provided logo and never returning a non-http value.

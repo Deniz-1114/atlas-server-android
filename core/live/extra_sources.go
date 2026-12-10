@@ -836,6 +836,13 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 		}
 
 		if matchIdx >= 0 {
+			// Backstop for channels that come from a Bulgarian playlist with no
+			// tvg-logo of its own: never leave them on the generic tile.
+			if out[matchIdx].Logo == "" || out[matchIdx].Logo == DefaultLogo {
+				if fill := bgChannelLogo(e.tvgID, e.tvgName, e.name); fill != "" {
+					out[matchIdx].Logo = fill
+				}
+			}
 			seen := channelURLs[matchIdx]
 			for _, u := range validURLs {
 				if seen[u] {

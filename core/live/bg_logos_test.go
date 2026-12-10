@@ -38,8 +38,10 @@ func TestEmbeddedBGLogosAreRasterOnly(t *testing.T) {
 			t.Errorf("%s: logo must be https, got %q", id, u)
 		}
 	}
-	if len(bgChannelLogos) < 50 {
-		t.Errorf("expected the curated BG logo set (68 entries), got %d", len(bgChannelLogos))
+	// 85 iptv-org BG entries; 63 have a genuine raster logo, the rest stay on the
+	// default tile (7 have no logo at all, 5 only publish SVG).
+	if len(bgChannelLogos) < 55 {
+		t.Errorf("expected the curated BG logo set (~63 entries), got %d", len(bgChannelLogos))
 	}
 }
 
@@ -83,6 +85,7 @@ func TestMergeExtraM3UFillsMissingBulgarianLogos(t *testing.T) {
 	if ch := byID["tv:Unknown.bg@SD"]; ch.Logo != DefaultLogo {
 		t.Errorf("unknown channel logo = %q, want the default tile", ch.Logo)
 	}
+	// A playlist that publishes its own logo keeps it.
 	if ch := byID["tv:Logged.bg@SD"]; ch.Logo != "https://example.com/own.png" {
 		t.Errorf("playlist logo was overridden: %q", ch.Logo)
 	}

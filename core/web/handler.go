@@ -858,7 +858,8 @@ var liveLogoAllowedHosts = map[string]bool{
 	"upload.wikimedia.org":       true,
 	"thumb.wikimedia.org":        true,
 	"static.wikia.nocookie.net":  true,
-	"images.pluto.tv":            true,
+	"rmtv.bg":                    true,
+	"tvsb.bg":                    true,
 }
 
 // handleLiveLogo serves a channel logo through our own origin (/live/logo?id=...),
