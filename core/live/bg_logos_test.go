@@ -75,18 +75,32 @@ func TestMergeExtraM3UFillsMissingBulgarianLogos(t *testing.T) {
 		byID[ch.ID] = ch
 	}
 
-	// BNT1.bg is one of the imgur-hosted entries in the curated table.
-	if ch := byID["tv:BNT1.bg@SD"]; ch.Logo == DefaultLogo || !strings.HasPrefix(ch.Logo, "https://") {
-		t.Errorf("BNT 1 logo = %q, want the embedded table entry", ch.Logo)
+	// Channel ids keep the playlist's tvg-id verbatim, quality marker included
+	// ("tv:BNT1.bg@SD"), so look the entries up by that id. Values are graded:
+	// a table logo, the generic tile, and a playlist-supplied logo.
+	bnt, ok := byID["tv:BNT1.bg@SD"]
+	if !ok {
+		t.Fatalf("BNT 1 channel missing; ids = %v", keysOf(byID))
 	}
-	if ch := byID["tv:AgroTV.bg@SD"]; ch.Logo == DefaultLogo {
-		t.Errorf("Agro TV should have a logo, got the default tile")
+	if bnt.Logo == DefaultLogo || !strings.HasPrefix(bnt.Logo, "https://") {
+		t.Errorf("BNT 1 logo = %q, want the embedded table entry", bnt.Logo)
 	}
-	if ch := byID["tv:Unknown.bg@SD"]; ch.Logo != DefaultLogo {
-		t.Errorf("unknown channel logo = %q, want the default tile", ch.Logo)
+	if agro, ok := byID["tv:AgroTV.bg@SD"]; !ok || agro.Logo == DefaultLogo {
+		t.Errorf("Agro TV logo = %q (present=%v), want the embedded table entry", agro.Logo, ok)
+	}
+	if unknown, ok := byID["tv:Unknown.bg@SD"]; !ok || unknown.Logo != DefaultLogo {
+		t.Errorf("unknown channel logo = %q (present=%v), want the default tile", unknown.Logo, ok)
 	}
 	// A playlist that publishes its own logo keeps it.
-	if ch := byID["tv:Logged.bg@SD"]; ch.Logo != "https://example.com/own.png" {
-		t.Errorf("playlist logo was overridden: %q", ch.Logo)
+	if ch, ok := byID["tv:Logged.bg@SD"]; !ok || ch.Logo != "https://example.com/own.png" {
+		t.Errorf("playlist logo = %q (present=%v), want it kept as-is", ch.Logo, ok)
 	}
+}
+
+func keysOf(m map[string]Channel) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
