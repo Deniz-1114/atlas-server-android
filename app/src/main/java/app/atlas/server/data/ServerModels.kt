@@ -162,6 +162,12 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         title = "iptv-org · Bulgaria",
         subtitle = "streams/bg.m3u — ~85 BG channels: bTV, Nova, Diema, Max Sport…",
         defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "bgtv_seirsanduk",
+        title = "BG Live TV · Seirsanduk",
+        subtitle = "seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand",
+        defaultEnabled = true
     )
 )
 
@@ -171,9 +177,10 @@ val DEFAULT_ENABLED_BUILTINS: List<String> =
 val VALID_BUILTIN_PLAYLIST_IDS: Set<String> =
     BUILTIN_PLAYLIST_PRESETS.mapTo(mutableSetOf()) { it.id }
 
-// Presets that only exist in the embedded Go engine, or that were retired there.
-// They are never rendered as toggles; see core/live/bgtv.go for the retirement note.
-val SERVER_ONLY_BUILTIN_IDS: Set<String> = setOf("bgtv_seirsanduk")
+// Presets that exist only in the embedded Go engine. Kept so an id that is not
+// renderable by this app version is still forwarded to the server instead of being
+// silently dropped from the config.
+val SERVER_ONLY_BUILTIN_IDS: Set<String> = emptySet()
 
 val AtlasJson = Json {
     ignoreUnknownKeys = true
@@ -536,10 +543,9 @@ data class ServerSettings(
 
     fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
         includeNewChannels = includeNewExtraChannels,
-        // Only send presets the app can render, plus any server-side-only preset left in
-        // an old config (e.g. "bgtv_seirsanduk"): it is preserved so the server can report
-        // a clear error instead of silently dropping it, but it never becomes a live
-        // channel source because the Go side rejects the retired scrape kind.
+        // Only forward presets that exist somewhere: rendered by this app version or
+        // known to the embedded engine. Unknown/stale ids are dropped so they cannot
+        // leave an invisible, always-on source behind.
         enabledBuiltins = enabledBuiltinPlaylists
             .filter { it in VALID_BUILTIN_PLAYLIST_IDS || it in SERVER_ONLY_BUILTIN_IDS }
             .distinct(),

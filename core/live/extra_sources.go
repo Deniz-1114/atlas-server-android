@@ -114,10 +114,21 @@ var builtinPresets = []ExtraSource{
 		Enabled: false,
 	},
 	{
+		// Scrapes seirsanduk.online: ~65 Bulgarian channels whose signed HLS URLs are
+		// renewed on demand (see bgtv.go). On by default because it is the only
+		// Bulgarian source that needs no login and covers channels the public
+		// playlists miss.
+		ID:      bgTVScraperID,
+		Name:    "BG Live TV · Seirsanduk",
+		Kind:    "scrape",
+		URL:     bgTVUpstream,
+		Enabled: true,
+	},
+	{
 		// iptv-org publishes the widest verified set of Bulgarian FTA streams
 		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
-		// This is the recommended Bulgarian source; see bgtv.go for why the
-		// seirsanduk scraper preset was retired.
+		// Pairs well with the seirsanduk scraper above: matching channels merge,
+		// so each one gains the other playlist's URL as a backup mirror.
 		ID:      "iptv_org_bg",
 		Name:    "iptv-org BG",
 		Kind:    "builtin",
@@ -918,10 +929,9 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 }
 
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
-	if src.Kind == "scrape" && IsRetiredExtraSource(src.ID) {
-		// Kept only so old persisted configs / backups fail loudly instead of
-		// silently returning an empty playlist. See bgtv.go for the reason.
-		return "", false, errBGScraperRetired
+	if src.Kind == "scrape" && src.ID == bgTVScraperID {
+		content, err := discoverBGTVM3U(ctx, &http.Client{Timeout: bgTVFetchTimeout})
+		return content, false, err
 	}
 	if src.Kind == "file" {
 		if dataDir == "" {

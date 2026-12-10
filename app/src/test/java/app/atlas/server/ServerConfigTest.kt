@@ -14,7 +14,6 @@ import app.atlas.server.data.LogFilterCategory
 import app.atlas.server.data.NetworkAddress
 import app.atlas.server.data.NetworkKind
 import app.atlas.server.data.NetworkUtils
-import app.atlas.server.data.SERVER_ONLY_BUILTIN_IDS
 import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerHealth
 import app.atlas.server.data.ServerSettings
@@ -228,25 +227,26 @@ class ServerConfigTest {
         assertTrue(bg != null && !bg.defaultEnabled)
         assertTrue("iptv_org_bg" in VALID_BUILTIN_PLAYLIST_IDS)
 
-        // The seirsanduk scraper can no longer produce a playable stream (paid login wall),
-        // so it must never be offered as a toggle.
-        assertFalse(BUILTIN_PLAYLIST_PRESETS.any { it.id == "bgtv_seirsanduk" })
-        assertTrue("bgtv_seirsanduk" in SERVER_ONLY_BUILTIN_IDS)
+        // The seirsanduk scraper is the only login-free source with BG-only channels, so
+        // it ships enabled and is rendered as a toggle like any other preset.
+        val seirsanduk = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "bgtv_seirsanduk" }
+        assertTrue(seirsanduk != null && seirsanduk.defaultEnabled)
+        assertTrue("bgtv_seirsanduk" in VALID_BUILTIN_PLAYLIST_IDS)
+        assertTrue("bgtv_seirsanduk" in DEFAULT_ENABLED_BUILTINS)
 
         val settings = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "iptv_org_bg"))
         val cfg = settings.toExtraSourcesConfig()
         assertTrue("iptv_org_bg" in cfg.enabledBuiltins)
         assertFalse("bgtv_seirsanduk" in cfg.enabledBuiltins)
 
-        // Fresh installs never ship the retired source to the engine.
+        // Fresh installs ship the seirsanduk source to the engine.
         val fresh = ServerSettings().toExtraSourcesConfig()
-        assertFalse("bgtv_seirsanduk" in fresh.enabledBuiltins)
+        assertTrue("bgtv_seirsanduk" in fresh.enabledBuiltins)
         // Unknown / stale ids are stripped instead of leaving an invisible source behind.
         val stale = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "no_such_preset"))
         assertFalse("no_such_preset" in stale.toExtraSourcesConfig().enabledBuiltins)
 
-        // A legacy config that still lists the retired preset keeps it so the server can
-        // report the error, but every persisted UI-visible id survives the round trip.
+        // Every persisted, renderable id survives the round trip.
         val legacy = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "bgtv_seirsanduk"))
         assertTrue("bgtv_seirsanduk" in legacy.toExtraSourcesConfig().enabledBuiltins)
         assertTrue("freetv_tr" in legacy.toExtraSourcesConfig().enabledBuiltins)

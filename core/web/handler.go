@@ -6151,7 +6151,8 @@ const material3HTML = `<!DOCTYPE html>
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
       iptv_org_cy: { title: 'iptv-org · Cyprus', sub: 'streams/cy.m3u — BRT ve Kıbrıs FTA yayınları' },
       freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' },
-      iptv_org_bg: { title: 'iptv-org · Bulgaria', sub: 'streams/bg.m3u — ~85 BG channels: BNT, bTV, Nova, Diema, Max Sport…' }
+      iptv_org_bg: { title: 'iptv-org · Bulgaria', sub: 'streams/bg.m3u — ~85 BG channels: BNT, bTV, Nova, Diema, Max Sport…' },
+      bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand' }
     };
 
     var liveEpgMap = {};
