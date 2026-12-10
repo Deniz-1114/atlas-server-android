@@ -573,6 +573,12 @@ func RadioCatalogInfo() map[string]any {
 	return info
 }
 
+func radioCatalogLen() int {
+	rbCatalog.mu.RLock()
+	defer rbCatalog.mu.RUnlock()
+	return len(rbCatalog.stations)
+}
+
 // RadioCatalogStale reports whether the persisted catalog needs a refresh.
 func RadioCatalogStale() bool {
 	rbEnsureLoaded()
@@ -595,8 +601,8 @@ func ReloadRadioCatalog() {
 }
 
 // RefreshRadioCatalog fetches the directory list for the configured country and
-// persists it. Safe to call concurrently; a second caller returns immediately
-// with ErrRadioRefreshInFlight semantics via the boolean result.
+// persists it. Safe to call concurrently: a caller that arrives while a refresh
+// is in flight waits for it (bounded by ctx) instead of issuing a second fetch.
 func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 	if !force && !RadioCatalogStale() {
 		rbCatalog.mu.RLock()
@@ -607,11 +613,26 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 
 	rbRefreshMu.Lock()
 	if rbRefreshing {
+		// Another refresh is already running. Wait for it rather than returning a
+		// half-empty catalog, but never longer than the caller's own deadline.
+		waitStarted := time.Now()
 		rbRefreshMu.Unlock()
-		rbCatalog.mu.RLock()
-		n := len(rbCatalog.stations)
-		rbCatalog.mu.RUnlock()
-		return n, nil
+		for {
+			rbRefreshMu.Lock()
+			running := rbRefreshing
+			rbRefreshMu.Unlock()
+			if !running {
+				break
+			}
+			if err := ctx.Err(); err != nil {
+				return radioCatalogLen(), err
+			}
+			if time.Since(waitStarted) > radioBrowserTimeout {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		return radioCatalogLen(), nil
 	}
 	rbRefreshing = true
 	rbLastTry = time.Now()

@@ -99,17 +99,14 @@ var (
 func SetDataDir(dir string) {
 	clean := strings.TrimSpace(dir)
 	stateMu.Lock()
-	changed := clean != dataDirPath
-	if changed {
-		dataDirPath = clean
-		radioLoaded = false
-		radioState = radioDiskState{}
-	}
+	dataDirPath = clean
+	radioLoaded = false
+	radioState = radioDiskState{}
 	stateMu.Unlock()
-	if changed {
-		// The directory cache lives in the data dir, so re-read it on change.
-		ReloadRadioCatalog()
-	}
+	// Always drop the cached radio directory: it was read for whichever data dir
+	// was configured before this call (possibly none, e.g. right after the AAR
+	// forks its process), and it is cheap to re-read from disk.
+	ReloadRadioCatalog()
 }
 
 // SetExtraMediaDir configures an optional additional read-only folder to index (e.g. USB/Music on TV boxes).
@@ -405,6 +402,10 @@ func BuildMediaM3U(baseURL, filterKind string) string {
 // hideRadioStationLocked records or clears the hidden flag for a directory
 // station. Callers must hold stateMu.
 func hideRadioStationLocked(id string, hidden bool) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("missing station id")
+	}
 	filtered := radioState.DisabledBuiltins[:0]
 	for _, did := range radioState.DisabledBuiltins {
 		if did != id {
@@ -500,14 +501,10 @@ func ListRadioStations() []RadioStation {
 // deleting it; directory stations cannot be deleted because the next catalog
 // refresh would bring them straight back.
 func HideRadioStation(id string, hidden bool) error {
-	clean := strings.TrimSpace(id)
-	if clean == "" {
-		return fmt.Errorf("missing station id")
-	}
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	ensureRadioLoadedLocked()
-	return hideRadioStationLocked(clean, hidden)
+	return hideRadioStationLocked(strings.TrimSpace(id), hidden)
 }
 
 // CountEnabledRadioStations returns how many radio stations are currently enabled.
