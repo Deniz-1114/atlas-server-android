@@ -75,24 +75,24 @@ func TestMergeExtraM3UFillsMissingBulgarianLogos(t *testing.T) {
 		byID[ch.ID] = ch
 	}
 
-	// Channel ids keep the playlist's tvg-id verbatim, quality marker included
-	// ("tv:BNT1.bg@SD"), so look the entries up by that id. Values are graded:
+	// New channels drop the playlist's @quality marker when deriving the id
+	// (reAtQuality), so "BNT1.bg@SD" becomes "tv:BNT1.bg". Values are graded:
 	// a table logo, the generic tile, and a playlist-supplied logo.
-	bnt, ok := byID["tv:BNT1.bg@SD"]
+	bnt, ok := byID["tv:BNT1.bg"]
 	if !ok {
 		t.Fatalf("BNT 1 channel missing; ids = %v", keysOf(byID))
 	}
 	if bnt.Logo == DefaultLogo || !strings.HasPrefix(bnt.Logo, "https://") {
 		t.Errorf("BNT 1 logo = %q, want the embedded table entry", bnt.Logo)
 	}
-	if agro, ok := byID["tv:AgroTV.bg@SD"]; !ok || agro.Logo == DefaultLogo {
+	if agro, ok := byID["tv:AgroTV.bg"]; !ok || agro.Logo == DefaultLogo {
 		t.Errorf("Agro TV logo = %q (present=%v), want the embedded table entry", agro.Logo, ok)
 	}
-	if unknown, ok := byID["tv:Unknown.bg@SD"]; !ok || unknown.Logo != DefaultLogo {
+	if unknown, ok := byID["tv:Unknown.bg"]; !ok || unknown.Logo != DefaultLogo {
 		t.Errorf("unknown channel logo = %q (present=%v), want the default tile", unknown.Logo, ok)
 	}
 	// A playlist that publishes its own logo keeps it.
-	if ch, ok := byID["tv:Logged.bg@SD"]; !ok || ch.Logo != "https://example.com/own.png" {
+	if ch, ok := byID["tv:Logged.bg"]; !ok || ch.Logo != "https://example.com/own.png" {
 		t.Errorf("playlist logo = %q (present=%v), want it kept as-is", ch.Logo, ok)
 	}
 }
