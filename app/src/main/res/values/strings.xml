@@ -313,7 +313,6 @@
     <string name="radio_genre_label">Genre</string>
     <string name="radio_country_label">Region</string>
     <string name="radio_add_action">Add Station</string>
-    <string name="radio_country_label">Region</string>
     <string name="radio_catalog_apply">Apply</string>
     <string name="radio_catalog_country_label">Catalog country</string>
     <string name="radio_catalog_country_hint">TR, DE, US … or ALL</string>
