@@ -89,6 +89,7 @@ type radioBrowserCatalog struct {
 	loaded     bool
 	loadedPath string    // cache file the in-memory stations came from
 	loadedMod  time.Time // mtime of that file when it was read
+	fromDisk   bool      // stations came from the cache (not from a live refresh)
 	fetchedAt  time.Time
 	country    string
 	stations   []RadioBrowserStation
@@ -465,15 +466,24 @@ func rbEnsureLoaded() {
 	curPath, curMod := rbCacheSignature(path)
 
 	rbCatalog.mu.RLock()
-	fresh := rbCatalog.loaded && rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod)
+	veryFresh := rbCatalog.loaded && rbCatalog.fromDisk &&
+		rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod)
+	// Stations produced by a live refresh are authoritative: re-reading the cache
+	// would only replace them with an older snapshot (or with nothing at all when
+	// persisting failed, e.g. a read-only data dir).
+	writtenHere := rbCatalog.loaded && !rbCatalog.fromDisk
 	rbCatalog.mu.RUnlock()
-	if fresh {
+	if veryFresh || writtenHere {
 		return
 	}
 
 	rbCatalog.mu.Lock()
 	defer rbCatalog.mu.Unlock()
-	if rbCatalog.loaded && rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod) {
+	if rbCatalog.loaded && !rbCatalog.fromDisk {
+		return
+	}
+	if rbCatalog.loaded && rbCatalog.fromDisk &&
+		rbCatalog.loadedPath == curPath && rbCatalog.loadedMod.Equal(curMod) {
 		return
 	}
 	if rbCatalog.country == "" {
@@ -505,6 +515,7 @@ func rbEnsureLoaded() {
 	}
 	rbCatalog.stations = stations
 	rbCatalog.fetchedAt = cached.FetchedAt
+	rbCatalog.fromDisk = true
 	// The cached country is only used when this process has no opinion yet, so a
 	// country change in Settings is not immediately reverted by the old cache.
 	if rbCatalog.country == "" && cached.Country != "" {
@@ -618,6 +629,7 @@ func RadioCatalogStale() bool {
 func ReloadRadioCatalog() {
 	rbCatalog.mu.Lock()
 	rbCatalog.loaded = false
+	rbCatalog.fromDisk = false
 	rbCatalog.loadedPath = ""
 	rbCatalog.loadedMod = time.Time{}
 	rbCatalog.stations = nil
@@ -662,7 +674,8 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 		return radioCatalogLen(), nil
 	}
 	rbRefreshing = true
-	rbLastTry = time.Now()
+	refreshStarted := time.Now()
+	rbLastTry = refreshStarted
 	rbRefreshMu.Unlock()
 
 	defer func() {
@@ -699,7 +712,18 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 
 	now := time.Now()
 	rbCatalog.mu.Lock()
+	if rbCatalog.fetchedAt.After(refreshStarted) {
+		// A newer refresh (or a newer cache load) landed while this fetch was in
+		// flight; discarding this result keeps the freshest catalog.
+		stationsCount := len(rbCatalog.stations)
+		rbCatalog.mu.Unlock()
+		rbRefreshMu.Lock()
+		rbLastError = ""
+		rbRefreshMu.Unlock()
+		return stationsCount, nil
+	}
 	rbCatalog.loaded = true
+	rbCatalog.fromDisk = false
 	rbCatalog.country = country
 	rbCatalog.stations = stations
 	rbCatalog.fetchedAt = now
@@ -717,6 +741,13 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 // radioBrowserAutoRefreshEnabled lets tests mute the implicit refresh that
 // ListRadioStations() triggers; production keeps it on.
 var radioBrowserAutoRefreshEnabled = true
+
+// SetRadioBrowserAutoRefresh enables or disables the implicit background refresh
+// performed when the catalog is stale. Only tests should turn it off, so fake
+// mirrors observe a single, deterministic request.
+func SetRadioBrowserAutoRefresh(enabled bool) {
+	radioBrowserAutoRefreshEnabled = enabled
+}
 
 func RefreshRadioCatalogAsync() {
 	if !radioBrowserAutoRefreshEnabled {

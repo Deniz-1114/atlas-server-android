@@ -513,7 +513,9 @@ func TestRadioDirectoryEndpoints(t *testing.T) {
 	tmp := filepath.Dir(cfg.LibraryPath)
 	media.SetDataDir(tmp)
 	media.SetDefaultRadioCountry("TR")
+	media.SetRadioBrowserAutoRefresh(false)
 	t.Cleanup(func() {
+		media.SetRadioBrowserAutoRefresh(true)
 		media.SetRadioBrowserServers(nil)
 		media.SetDefaultRadioCountry("TR")
 	})
