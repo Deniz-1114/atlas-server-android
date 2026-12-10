@@ -2996,9 +2996,9 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     /* ================================================================
-       Atlas v1.1.1 Web UI Polish — Vector Icons, Light Mode Fixes,
-       Discover Feed, Full Media & Radio Tab, Persistent Mini-Player,
-       Skeleton Shimmers, Live EPG & Micro-Interactions
+       Atlas v1.2.0 — Bulgarian Live TV Revamp: seirsanduk scraper that
+       renews signed HLS links, iptv-org BG playlist, real BG channel logos,
+       BG guide matching fixes
        ================================================================ */
     :root {
       --atlas-topbar-bg: rgba(10, 16, 29, 0.82);
@@ -3965,7 +3965,7 @@ const material3HTML = `<!DOCTYPE html>
         <div class="m3-top-brand">
           <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
           <span class="m3-top-title">Atlas</span>
-          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.1.1</span>
+          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.0</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span data-tr="Çevrimiçi" data-en="Online">Çevrimiçi</span>
