@@ -156,11 +156,24 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         title = "Free-TV · Bulgaria",
         subtitle = "playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1",
         defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
+        id = "iptv_org_bg",
+        title = "iptv-org · Bulgaria",
+        subtitle = "streams/bg.m3u — ~85 BG channels: bTV, Nova, Diema, Max Sport…",
+        defaultEnabled = false
     )
 )
 
 val DEFAULT_ENABLED_BUILTINS: List<String> =
     BUILTIN_PLAYLIST_PRESETS.filter { it.defaultEnabled }.map { it.id }
+
+val VALID_BUILTIN_PLAYLIST_IDS: Set<String> =
+    BUILTIN_PLAYLIST_PRESETS.mapTo(mutableSetOf()) { it.id }
+
+// Presets that only exist in the embedded Go engine, or that were retired there.
+// They are never rendered as toggles; see core/live/bgtv.go for the retirement note.
+val SERVER_ONLY_BUILTIN_IDS: Set<String> = setOf("bgtv_seirsanduk")
 
 val AtlasJson = Json {
     ignoreUnknownKeys = true
@@ -523,7 +536,13 @@ data class ServerSettings(
 
     fun toExtraSourcesConfig(): ExtraSourcesConfig = ExtraSourcesConfig(
         includeNewChannels = includeNewExtraChannels,
-        enabledBuiltins = enabledBuiltinPlaylists,
+        // Only send presets the app can render, plus any server-side-only preset left in
+        // an old config (e.g. "bgtv_seirsanduk"): it is preserved so the server can report
+        // a clear error instead of silently dropping it, but it never becomes a live
+        // channel source because the Go side rejects the retired scrape kind.
+        enabledBuiltins = enabledBuiltinPlaylists
+            .filter { it in VALID_BUILTIN_PLAYLIST_IDS || it in SERVER_ONLY_BUILTIN_IDS }
+            .distinct(),
         customSources = customM3USources,
         enabledEpgRegions = enabledEpgRegions,
         customEpgUrls = customEpgUrls,

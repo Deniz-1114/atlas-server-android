@@ -17,7 +17,7 @@ func TestRootAndAPIResponsesAreNotCached(t *testing.T) {
 	if got := root.Header().Get("Cache-Control"); !strings.Contains(got, "no-store") {
 		t.Fatalf("root Cache-Control = %q, want no-store", got)
 	}
-	if !strings.Contains(root.Body.String(), "bgtv_seirsanduk") {
+	if !strings.Contains(root.Body.String(), "iptv_org_bg") {
 		t.Fatal("embedded web UI is missing BG TV source metadata")
 	}
 

@@ -445,14 +445,6 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 	}
 
 	resolveMaybeYouTube := func(name, label, rawURL string) {
-		if isBGTVPage(rawURL) {
-			refreshed, err := refreshBGTVStream(ctx, &http.Client{Timeout: 8 * time.Second}, rawURL)
-			if err != nil {
-				log.Printf("[LIVE] BG TV stream refresh failed for %q: %v", label, err)
-				return
-			}
-			rawURL = refreshed
-		}
 		if ytID := providers.ExtractYouTubeID(rawURL); ytID != "" {
 			if ytSrc := providers.ExtractYouTubeInnertube(ctx, ytID); ytSrc != nil {
 				ytSrc.Name = name + " · YouTube"
