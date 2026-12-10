@@ -579,7 +579,7 @@ func TestRadioDirectoryEndpoints(t *testing.T) {
 		t.Fatalf("invalid refresh JSON: %v", err)
 	}
 	if refreshResp.Count != 2 || refreshResp.Catalog["country"] != "TR" {
-		t.Fatalf("unexpected refresh response: %+v", refreshResp)
+		t.Fatalf("unexpected refresh response (want the 2 fixture stations from %s): %+v", mirror.URL, refreshResp)
 	}
 
 	// The catalog now serves /api/radio and /radio.m3u without any network I/O.

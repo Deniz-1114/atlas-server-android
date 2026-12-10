@@ -90,6 +90,7 @@ type radioBrowserCatalog struct {
 	loadedPath string    // cache file the in-memory stations came from
 	loadedMod  time.Time // mtime of that file when it was read
 	fromDisk   bool      // stations came from the cache (not from a live refresh)
+	appliedSeq uint64    // ticket of the newest refresh applied to stations
 	fetchedAt  time.Time
 	country    string
 	stations   []RadioBrowserStation
@@ -108,6 +109,7 @@ var (
 	rbRefreshing bool
 	rbLastError  string
 	rbLastTry    time.Time
+	rbRefreshSeq uint64 // incrementing ticket handed to each refresh
 )
 
 // SetRadioBrowserServers pins the mirror list. Intended for tests; pass nil to
@@ -682,6 +684,8 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 	}
 	rbRefreshing = true
 	refreshStarted := time.Now()
+	rbRefreshSeq++
+	mySeq := rbRefreshSeq
 	rbLastTry = refreshStarted
 	rbRefreshMu.Unlock()
 
@@ -719,9 +723,9 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 
 	now := time.Now()
 	rbCatalog.mu.Lock()
-	if rbCatalog.fetchedAt.After(refreshStarted) {
-		// A newer refresh (or a newer cache load) landed while this fetch was in
-		// flight; discarding this result keeps the freshest catalog.
+	if rbCatalog.appliedSeq > mySeq {
+		// A refresh that started after this one has already landed. The newest
+		// request wins, so a slow earlier fetch cannot overwrite fresher data.
 		stationsCount := len(rbCatalog.stations)
 		rbCatalog.mu.Unlock()
 		rbRefreshMu.Lock()
@@ -731,6 +735,7 @@ func RefreshRadioCatalog(ctx context.Context, force bool) (int, error) {
 	}
 	rbCatalog.loaded = true
 	rbCatalog.fromDisk = false
+	rbCatalog.appliedSeq = mySeq
 	rbCatalog.country = country
 	rbCatalog.stations = stations
 	rbCatalog.fetchedAt = now
