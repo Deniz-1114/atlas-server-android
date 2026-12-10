@@ -882,7 +882,12 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			cleanGroup = group
 		}
 
-		logo := e.logo
+		logo := strings.TrimSpace(e.logo)
+		if logo == "" {
+			// iptv-org / Free-TV BG playlists ship no tvg-logo, so look the channel
+			// up in the embedded Bulgarian logo table before giving up.
+			logo = bgChannelLogo(e.tvgID, e.tvgName, rawID, displayName)
+		}
 		if logo == "" {
 			logo = DefaultLogo
 		}
