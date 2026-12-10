@@ -113,6 +113,13 @@ var builtinPresets = []ExtraSource{
 		URL:     "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_bulgaria.m3u8",
 		Enabled: false,
 	},
+	{
+		ID:      "bgtv_seirsanduk",
+		Name:    "BG Live TV · Seirsanduk",
+		Kind:    "scrape",
+		URL:     bgTVUpstream,
+		Enabled: false,
+	},
 }
 
 // BuiltinExtraSources returns a copy of the curated public free-to-air playlist presets.
@@ -875,6 +882,10 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 }
 
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
+	if src.Kind == "scrape" && src.ID == "bgtv_seirsanduk" {
+		content, err := discoverBGTVM3U(ctx, &http.Client{Timeout: 8 * time.Second})
+		return content, false, err
+	}
 	if src.Kind == "file" {
 		if dataDir == "" {
 			return "", false, fmt.Errorf("data directory unavailable")
