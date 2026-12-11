@@ -26,12 +26,17 @@ import (
 // come from the GPL-3.0 Kodi addon zinobg/plugin.video.neterra.r1, which was
 // read for its *behaviour* only — nothing is ported here:
 //
-//	GET  /sign-in                     scrape a CSRF token out of the HTML
+//	GET  /sign-in                     hidden <input name="_token"> CSRF field
 //	POST /sign-in                     _token=…&username=…&password=…
 //	                                  -> Laravel session cookie
+//	                                  -> the reply carries "SIGNED":true
 //	                                  -> HTTP 402 means "subscription not paid"
-//	GET  /live                        channel list (name, page URL, logo)
-//	GET  <channel page>               the page embeds  "link":"https://…"
+//	GET  /live                        channel list (numeric ids, titles, logos)
+//	GET  /live/play/<id>              JSON: {"link":"https://…m3u8"}
+//
+// The web sign-in accepts an e-mail plus password. The *apps* use a separate
+// numeric application ID and password, issued under Profile -> Applications;
+// those are not interchangeable with the web credentials.
 //
 // The password is supplied by the mobile app through the gomobile bridge
 // (see core/mobile/mobile.go). It is kept in memory only: this package persists
@@ -80,14 +85,35 @@ const (
 var (
 	errNeterraNotLoggedIn = errors.New("neterra: not signed in")
 
-	// The Laravel blade pages embed the CSRF token in a JS bootstrap object.
-	// Two forms are accepted because the exact key changed between builds.
+	// The sign-in form carries a Laravel CSRF token in a hidden input:
+	//
+	//	<input type="hidden" name="_token" value="…">
+	//
+	// This is the primary shape. The JS-bootstrap and <meta> forms are kept as
+	// fallbacks because the site has served all three at different times.
+	neterraCSRFInputRE = regexp.MustCompile(`(?is)<input[^>]+name=["']_token["'][^>]*value=["']([^"']+)["']`)
+	neterraCSRFInputRE2 = regexp.MustCompile(`(?is)<input[^>]+value=["']([^"']+)["'][^>]*name=["']_token["']`)
 	neterraCSRFRE = regexp.MustCompile(`(?i)CSRF_TOKEN\\?"\s*:\s*\\?"([A-Za-z0-9]{16,})`)
 	neterraCSRFMetaRE = regexp.MustCompile(`(?is)<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']`)
+	// A successful sign-in is confirmed by the site echoing its own state:
+	// "SIGNED":true in the JSON bootstrap of the reply page.
+	neterraSignedRE = regexp.MustCompile(`(?i)"SIGNED"\s*:\s*true`)
 	// A channel page embeds the playable URL as a JSON field.
 	neterraLinkRE = regexp.MustCompile(`(?is)"link"\s*:\s*"(.+?)"`)
-	// Channel anchors on /live: href, then a title span, then a logo image.
-	neterraChannelRE = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>`)
+	// Channel anchors on /live. Current markup is
+	//
+	//	<li><a class="playlist-item" href="/live/100171" title="БНТ 1">
+	//	      <img src="/img/…"></a>
+	//	    <div class="js-pl-favorite …" data-id="100171"></div></li>
+	//
+	// so the name is the anchor's title attribute and the id is data-id. The
+	// older inner-span form is still matched as a fallback.
+	neterraChannelRE = regexp.MustCompile(`(?is)<a\b([^>]*)>(.*?)</a>`)
+	neterraAnchorHrefRE = regexp.MustCompile(`(?i)href=["']([^"']+)["']`)
+	neterraAnchorTitleRE = regexp.MustCompile(`(?i)title=["']([^"']*)["']`)
+	neterraDataIDRE = regexp.MustCompile(`(?i)data-id=["']([^"']+)["']`)
+	// Neterra channel ids are numeric product ids.
+	neterraIDRE = regexp.MustCompile(`^[0-9]{1,12}$`)
 	neterraTitleRE   = regexp.MustCompile(`(?is)<span\b[^>]*class=["'][^"']*(?:title|name)[^"']*["'][^>]*>(.*?)</span>`)
 	neterraImgRE     = regexp.MustCompile(`(?is)<img\b[^>]*src=["']([^"']+)["']`)
 	neterraTagRE     = regexp.MustCompile(`(?is)<[^>]+>`)
@@ -115,10 +141,10 @@ type neterraState struct {
 }
 
 type neterraChannel struct {
-	Slug  string
-	Name  string
-	Logo  string
-	URL   string // absolute channel page
+	ID   string // numeric product id, e.g. "100171"
+	Name string
+	Logo string
+	URL  string // absolute channel page (/live/<id>)
 }
 
 var neterraAcc = &neterraState{}
@@ -397,9 +423,13 @@ func neterraLoginLocked(ctx context.Context) error {
 		return errNeterraBadCredentials
 	}
 
-	// A successful login leaves the username in the page (greeting/menu markup),
-	// which is what the Kodi addon checks for too.
-	if !strings.Contains(string(payload), neterraAcc.user) && !neterraHasSessionCookie(client) {
+	// The site confirms a sign-in by echoing its session state in the page's
+	// bootstrap JSON. The username does not appear in the reply, so checking for
+	// it (as the 2018 addon did) reports a false failure on every good login.
+	// A session cookie alone is not proof either: Laravel issues one to every
+	// visitor, signed in or not.
+	signed := neterraSignedRE.Match(payload)
+	if !signed && !neterraHasSessionCookie(client) {
 		return errNeterraBadCredentials
 	}
 
@@ -451,11 +481,13 @@ func neterraFetchCSRF(ctx context.Context, client *http.Client, target string) (
 	if err != nil {
 		return "", nil, fmt.Errorf("neterra: sign-in page read failed: %w", err)
 	}
-	if m := neterraCSRFRE.FindSubmatch(body); m != nil {
-		return string(m[1]), body, nil
-	}
-	if m := neterraCSRFMetaRE.FindSubmatch(body); m != nil {
-		return string(m[1]), body, nil
+	for _, re := range []*regexp.Regexp{neterraCSRFInputRE, neterraCSRFInputRE2, neterraCSRFRE, neterraCSRFMetaRE} {
+		if m := re.FindSubmatch(body); m != nil {
+			token := strings.TrimSpace(string(m[1]))
+			if token != "" {
+				return token, body, nil
+			}
+		}
 	}
 	return "", body, errors.New("neterra: no CSRF token on the sign-in page (site markup changed)")
 }
@@ -504,39 +536,70 @@ func neterraGet(ctx context.Context, client *http.Client, target string) ([]byte
 // parseNeterraChannelList converts the /live page into M3U. Only links that look
 // like channel pages are kept; nav, sidebar and VOD links are dropped.
 func parseNeterraChannelList(body []byte, base string) []neterraChannel {
+	// The page carries data-id on a sibling element, so build an id set first and
+	// use it to disambiguate anchors whose href is relative or rewritten.
+	ids := make(map[string]bool)
+	for _, m := range neterraDataIDRE.FindAllSubmatch(body, -1) {
+		if id := strings.TrimSpace(string(m[1])); id != "" {
+			ids[id] = true
+		}
+	}
+
 	var out []neterraChannel
 	seen := make(map[string]bool)
 	for _, m := range neterraChannelRE.FindAllSubmatch(body, -1) {
-		href := strings.TrimSpace(html.UnescapeString(string(m[1])))
+		attrs := html.UnescapeString(string(m[1]))
+		hm := neterraAnchorHrefRE.FindStringSubmatch(attrs)
+		if hm == nil {
+			continue
+		}
+		href := strings.TrimSpace(hm[1])
 		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "javascript:") {
 			continue
 		}
 		abs := neterraAbsURL(base, href)
-		if abs == "" || !isNeterraChannelPage(abs) {
+		if abs == "" {
 			continue
 		}
-		slug := neterraSlugFromURL(abs)
-		if slug == "" || seen[slug] {
+		id := neterraChannelIDFromURL(abs)
+		if id == "" {
+			// Fall back to the sibling rank marker when the href has no id.
+			if dm := neterraDataIDRE.FindStringSubmatch(attrs); dm != nil && ids[dm[1]] {
+				id = strings.TrimSpace(dm[1])
+			}
+		}
+		if id == "" || seen[id] {
 			continue
 		}
-		seen[slug] = true
 
 		inner := string(m[2])
 		name := ""
-		if t := neterraTitleRE.FindSubmatch([]byte(inner)); t != nil {
-			name = strings.Join(strings.Fields(html.UnescapeString(neterraTagRE.ReplaceAllString(string(t[1]), " "))), " ")
+		if tm := neterraAnchorTitleRE.FindStringSubmatch(attrs); tm != nil {
+			name = strings.TrimSpace(html.UnescapeString(tm[1]))
+		}
+		if name == "" {
+			if t := neterraTitleRE.FindSubmatch([]byte(inner)); t != nil {
+				name = strings.Join(strings.Fields(html.UnescapeString(neterraTagRE.ReplaceAllString(string(t[1]), " "))), " ")
+			}
 		}
 		if name == "" {
 			name = strings.Join(strings.Fields(neterraTagRE.ReplaceAllString(inner, " ")), " ")
 		}
 		if name == "" {
-			name = strings.ReplaceAll(slug, "-", " ")
+			continue // a channel with no name is navigation, not a channel
 		}
+		seen[id] = true
+
 		logo := ""
 		if img := neterraImgRE.FindSubmatch([]byte(inner)); img != nil {
 			logo = neterraAbsURL(base, html.UnescapeString(string(img[1])))
 		}
-		out = append(out, neterraChannel{Slug: slug, Name: name, Logo: logo, URL: abs})
+		out = append(out, neterraChannel{
+			ID:   id,
+			Name: name,
+			Logo: logo,
+			URL:  strings.TrimRight(base, "/") + "/live/" + id,
+		})
 	}
 	return out
 }
@@ -580,7 +643,7 @@ func neterraDiscoverM3U(ctx context.Context) (string, error) {
 	sb.WriteString("#EXTM3U\n")
 	for _, ch := range list {
 		attrs := fmt.Sprintf(`tvg-id="%s" tvg-name="%s" group-title="Bulgaria"`,
-			safeM3UAttr("neterra_"+ch.Slug), safeM3UAttr(ch.Name))
+			safeM3UAttr("neterra_"+ch.ID), safeM3UAttr(ch.Name))
 		if ch.Logo != "" {
 			attrs += fmt.Sprintf(` tvg-logo="%s"`, safeM3UAttr(ch.Logo))
 		}
@@ -590,7 +653,7 @@ func neterraDiscoverM3U(ctx context.Context) (string, error) {
 }
 
 // isNeterraChannelPage reports whether a URL is a Neterra channel page that
-// refreshBGTVStream should resolve on demand.
+// isNeterraChannelPage reports whether a URL is a channel page to resolve on demand.
 func isNeterraChannelPage(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
@@ -599,7 +662,7 @@ func isNeterraChannelPage(raw string) bool {
 	if !neterraHostMatches(u.Hostname()) {
 		return false
 	}
-	return neterraSlugFromURL(raw) != ""
+	return neterraChannelIDFromURL(raw) != ""
 }
 
 // neterraHostMatches reports whether a host belongs to the site. It follows
@@ -627,12 +690,13 @@ func neterraAbsURL(base, href string) string {
 	return bu.ResolveReference(ru).String()
 }
 
-// neterraSlugFromURL extracts the channel slug from a /live/<slug> page.
+// neterraChannelIDFromURL extracts the numeric channel id from a /live/<id> page.
 //
-// Only the /live prefix qualifies. A bare last segment would also match the VOD
-// library (/videos/<slug>), the account pages and the sign-in form, and those
-// would then be scraped as if they were channels.
-func neterraSlugFromURL(raw string) string {
+// Neterra addresses channels by a numeric product id, not a slug (`/live/100171`
+// is БНТ 1). Only the /live prefix qualifies: a bare last segment would also
+// match the VOD library (/videos/<slug>), the account pages and the sign-in
+// form, and those would then be scraped as if they were live channels.
+func neterraChannelIDFromURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return ""
@@ -642,12 +706,11 @@ func neterraSlugFromURL(raw string) string {
 		if !strings.EqualFold(segs[i], "live") {
 			continue
 		}
-		// /live/<slug> and /live/<slug>/play are both acceptable.
-		slug := strings.TrimSpace(segs[i+1])
-		if slug == "" {
+		id := strings.TrimSpace(segs[i+1])
+		if id == "" || !neterraIDRE.MatchString(id) {
 			continue
 		}
-		return slug
+		return id
 	}
 	return ""
 }
@@ -656,11 +719,11 @@ func neterraSlugFromURL(raw string) string {
 // Mirrors refreshBGTVStream: cache the resolved URL until shortly before the
 // session (or the signed link) expires.
 func refreshNeterraStream(ctx context.Context, client *http.Client, pageURL string) (string, error) {
-	slug := neterraSlugFromURL(pageURL)
-	if slug == "" {
+	id := neterraChannelIDFromURL(pageURL)
+	if id == "" {
 		return "", errors.New("neterra: not a channel page")
 	}
-	key := neterraScraperID + ":" + slug
+	key := neterraScraperID + ":" + id
 	now := time.Now()
 
 	if entry, ok := bgTVStreamGet(key); ok {
@@ -675,7 +738,7 @@ func refreshNeterraStream(ctx context.Context, client *http.Client, pageURL stri
 	streamURL, err := scrapeNeterraStream(ctx, client, pageURL)
 	if err != nil {
 		if entry, ok := bgTVStreamGet(key); ok && entry.url != "" && now.Sub(entry.fetchedAt) < neterraStreamStaleTTL {
-			log.Printf("[LIVE] neterra %s: %v; reusing last good stream URL", slug, err)
+			log.Printf("[LIVE] neterra %s: %v; reusing last good stream URL", id, err)
 			bgTVStreamTouch(key, now)
 			return entry.url, nil
 		}
@@ -699,12 +762,20 @@ func refreshNeterraStream(ctx context.Context, client *http.Client, pageURL stri
 	return streamURL, nil
 }
 
-// scrapeNeterraStream fetches a channel page and pulls the `"link":"…"` URL out.
+// scrapeNeterraStream resolves one channel to a playable URL.
+//
+// The site exposes a JSON endpoint per channel rather than a player page:
+//
+//	GET /live/play/<id>   [session cookie]
+//	-> {"link":"https://…m3u8","url":{"play":"…"}, …}
+//
+// so the payload is decoded rather than scraped. A regex fallback keeps this
+// working if the response shape changes to something non-JSON.
 func scrapeNeterraStream(ctx context.Context, client *http.Client, pageURL string) (string, error) {
-	if client == nil {
-		client = &http.Client{Timeout: neterraFetchTimeout}
+	id := neterraChannelIDFromURL(pageURL)
+	if id == "" {
+		return "", errors.New("neterra: not a channel page")
 	}
-	target := neterraUpstream + "/" + strings.TrimLeft(strings.TrimPrefix(pageURL, neterraUpstream), "/")
 	neterraAcc.mu.Lock()
 	authed := neterraAcc.client
 	neterraAcc.mu.Unlock()
@@ -712,21 +783,35 @@ func scrapeNeterraStream(ctx context.Context, client *http.Client, pageURL strin
 		client = authed // reuse the cookie jar
 	}
 
+	target := strings.TrimRight(neterraUpstream, "/") + "/live/play/" + id
 	body, err := neterraGet(ctx, client, target)
 	if err != nil {
 		return "", err
 	}
-	m := neterraLinkRE.FindSubmatch(body)
-	if m == nil {
-		return "", fmt.Errorf("neterra channel %q: page contains no stream link (markup changed)", neterraSlugFromURL(pageURL))
+
+	// Preferred: the JSON reply.
+	var payload struct {
+		Link string `json:"link"`
+		URL  struct {
+			Play string `json:"play"`
+		} `json:"url"`
 	}
-	raw := strings.ReplaceAll(string(m[1]), `\/`, "/")
-	raw = html.UnescapeString(raw)
-	candidate, ok := normaliseBGTVStreamURL(raw)
-	if !ok {
-		return "", fmt.Errorf("neterra channel %q: extracted link is not a valid media URL", neterraSlugFromURL(pageURL))
+	if json.Unmarshal(body, &payload) == nil {
+		for _, raw := range []string{payload.Link, payload.URL.Play} {
+			if u, ok := normaliseBGTVStreamURL(raw); ok {
+				return u, nil
+			}
+		}
 	}
-	return candidate, nil
+
+	// Fallback: "link":"…" in a non-JSON body.
+	if m := neterraLinkRE.FindSubmatch(body); m != nil {
+		raw := html.UnescapeString(strings.ReplaceAll(string(m[1]), `\/`, "/"))
+		if u, ok := normaliseBGTVStreamURL(raw); ok {
+			return u, nil
+		}
+	}
+	return "", fmt.Errorf("neterra channel %s: play endpoint returned no stream link", id)
 }
 
 // neterraStreamHeaders are the headers the CDN expects while the session is

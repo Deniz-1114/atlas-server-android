@@ -17,35 +17,33 @@ import (
 // wiring, and the invariant that no stream URL is ever baked into the catalog.
 // Live login behaviour can only be verified against neterra.tv.
 
-func TestNeterraSlugFromURL(t *testing.T) {
+func TestNeterraChannelIDFromURL(t *testing.T) {
 	cases := map[string]string{
-		"https://neterra.tv/live/btv":          "btv",
-		"https://neterra.tv/live/nova-tv/":     "nova-tv",
-		"https://neterra.tv/live/bnt-1":        "bnt-1",
-		"https://neterra.tv/live/btv/play":     "btv",
-		"https://www.neterra.tv/live/diema-hd": "diema-hd",
-		"https://neterra.tv/live":              "",
-		"https://neterra.tv/live/":             "",
-		"https://neterra.tv/videos":            "",
-		// The VOD library must never be mistaken for a channel.
-		"https://neterra.tv/videos/some-movie": "",
-		"https://neterra.tv/videos/12345":      "",
-		"https://neterra.tv/sign-in":           "",
-		"https://neterra.tv/account/profile":   "",
-		"https://neterra.tv/":                  "",
+		"https://neterra.tv/live/100171":          "100171",
+		"https://www.neterra.tv/live/100361/":     "100361",
+		"https://neterra.tv/live/100171/play":     "100171",
+		"https://neterra.tv/live":                 "",
+		"https://neterra.tv/live/":                "",
+		// The VOD library and account pages must never parse as channels.
+		"https://neterra.tv/videos/12345":         "",
+		"https://neterra.tv/videos/some-film":     "",
+		"https://neterra.tv/sign-in":              "",
+		"https://neterra.tv/account/profile":      "",
+		"https://neterra.tv/":                     "",
+		"https://neterra.tv/live/nova-tv":         "",
 	}
 	for raw, want := range cases {
-		if got := neterraSlugFromURL(raw); got != want {
-			t.Errorf("neterraSlugFromURL(%q) = %q, want %q", raw, got, want)
+		if got := neterraChannelIDFromURL(raw); got != want {
+			t.Errorf("neterraChannelIDFromURL(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }
 
 func TestNeterraIsChannelPage(t *testing.T) {
 	yes := []string{
-		"https://neterra.tv/live/btv",
-		"https://www.neterra.tv/live/nova-tv",
-		"https://neterra.tv/live/max-sport-1-hd",
+		"https://neterra.tv/live/100171",
+		"https://www.neterra.tv/live/100361",
+		"https://neterra.tv/live/100227",
 	}
 	for _, u := range yes {
 		if !isNeterraChannelPage(u) {
@@ -58,7 +56,8 @@ func TestNeterraIsChannelPage(t *testing.T) {
 		"https://neterra.tv/live",
 		"https://www.seirsanduk.online/btv-online",
 		"https://www.gledaitv.live/watch-tv/61/btv-online",
-		"https://example.com/live/btv",
+		"https://example.com/live/100171",
+		"https://neterra.tv/videos/12345",
 	}
 	for _, u := range no {
 		if isNeterraChannelPage(u) {
@@ -83,50 +82,58 @@ func TestNeterraHostMatches(t *testing.T) {
 // The /live page carries navigation, sidebar and VOD links alongside channels.
 func TestParseNeterraChannelList(t *testing.T) {
 	body := []byte(`
-<nav><a href="/sign-in">Sign in</a></nav>
-<a href="/live/btv"><span class="side-nav__title">БТВ</span><img src="/img/btv.png"></a>
-<a href="/live/nova-tv"><span class="name">Нова ТВ</span><img src="https://cdn.neterra.tv/nova.png"></a>
-<a href="/live/bnt-1"><span class="title">БНТ 1</span></a>
-<a href="/videos/movies"><span class="title">Movies</span></a>
-<a href="/videos/12345-film"><span class="title">A Film</span></a>
-<a href="/live">All channels</a>
-<a href="/live/btv"><span class="title">ДУБЛЕ</span></a>
+<nav><a href="/sign-in" title="Вход">Sign in</a></nav>
+<ul class="playlist-items">
+  <li><a class="playlist-item" href="/live/100171" title="БНТ 1"><img src="/img/bnt1.png"></a>
+      <div class="js-pl-favorite playlist-item__favorite" data-id="100171"></div></li>
+  <li><a class="playlist-item" href="/live/100361" title="БНТ 3"><img src="https://assets.neterra.tv/bnt3.png"></a>
+      <div class="js-pl-favorite playlist-item__favorite" data-id="100361"></div></li>
+  <li><a class="playlist-item" href="/live/100227" title="БНТ 2"></a>
+      <div class="js-pl-favorite playlist-item__favorite" data-id="100227"></div></li>
+  <li><a class="playlist-item" href="/live/100171" title="ДУБЛЕ"></a></li>
+</ul>
+<a href="/videos/movies" title="Movies">Movies</a>
+<a href="/videos/12345-film" title="A Film">A Film</a>
+<a href="/live" title="All channels">All</a>
 <a href="#top">Back to top</a>
 `)
 	list := parseNeterraChannelList(body, neterraUpstream)
 	if len(list) != 3 {
 		t.Fatalf("parsed %d channels, want 3: %+v", len(list), list)
 	}
-	if list[0].Slug != "btv" || list[1].Slug != "nova-tv" || list[2].Slug != "bnt-1" {
-		t.Errorf("unexpected slugs: %+v", list)
+	if list[0].ID != "100171" || list[1].ID != "100361" || list[2].ID != "100227" {
+		t.Errorf("unexpected ids: %+v", list)
 	}
-	if !strings.Contains(list[0].Name, "БТВ") {
-		t.Errorf("btv name = %q", list[0].Name)
+	if list[0].Name != "БНТ 1" {
+		t.Errorf("first name = %q, want БНТ 1 (from the title attribute)", list[0].Name)
 	}
-	if list[1].Logo != "https://cdn.neterra.tv/nova.png" {
-		t.Errorf("nova logo = %q, want absolute CDN URL", list[1].Logo)
+	if list[1].Logo != "https://assets.neterra.tv/bnt3.png" {
+		t.Errorf("second logo = %q, want the absolute CDN URL", list[1].Logo)
 	}
 	if list[2].Logo != "" {
-		t.Errorf("bnt-1 logo = %q, want empty", list[2].Logo)
+		t.Errorf("third logo = %q, want empty", list[2].Logo)
 	}
-	// Duplicate hrefs must collapse.
+	if list[0].URL != "https://neterra.tv/live/100171" {
+		t.Errorf("first URL = %q", list[0].URL)
+	}
+	// Duplicate ids must collapse.
 	seen := map[string]bool{}
 	for _, c := range list {
-		if seen[c.Slug] {
-			t.Errorf("duplicate slug %q", c.Slug)
+		if seen[c.ID] {
+			t.Errorf("duplicate id %q", c.ID)
 		}
-		seen[c.Slug] = true
+		seen[c.ID] = true
 	}
 }
 
 func TestParseNeterraChannelListRelativeLogosAndPaths(t *testing.T) {
-	body := []byte(`<a href="live/btv"><span class="title">БТВ</span><img src="../img/btv.png"></a>`)
+	body := []byte(`<a href="live/100171" title="БНТ 1"><img src="../img/bnt1.png"></a>`)
 	list := parseNeterraChannelList(body, "https://neterra.tv/live")
 	if len(list) != 1 {
 		t.Fatalf("parsed %d channels, want 1", len(list))
 	}
-	if !strings.HasPrefix(list[0].URL, "https://neterra.tv/") {
-		t.Errorf("channel URL not absolute: %q", list[0].URL)
+	if list[0].URL != "https://neterra.tv/live/100171" {
+		t.Errorf("channel URL = %q, want the canonical /live/<id>", list[0].URL)
 	}
 	if !strings.HasPrefix(list[0].Logo, "https://neterra.tv/") {
 		t.Errorf("logo not resolved: %q", list[0].Logo)
@@ -140,8 +147,8 @@ func TestNeterraCatalogHasNoStreamURLs(t *testing.T) {
 	savedUser, savedPass := neterraAcc.user, neterraAcc.pass
 	savedSession, savedExpires := neterraAcc.session, neterraAcc.expires
 	neterraAcc.channels = []neterraChannel{
-		{Slug: "btv", Name: "БТВ", URL: "https://neterra.tv/live/btv", Logo: "https://x/btv.png"},
-		{Slug: "nova-tv", Name: "Нова ТВ", URL: "https://neterra.tv/live/nova-tv"},
+		{ID: "100171", Name: "БНТ 1", URL: "https://neterra.tv/live/100171", Logo: "https://x/bnt1.png"},
+		{ID: "100361", Name: "БНТ 3", URL: "https://neterra.tv/live/100361"},
 	}
 	neterraAcc.channelsAt = time.Now()
 	// Pretend a session exists so the render path is reached without a network call.
@@ -173,8 +180,8 @@ func TestNeterraCatalogHasNoStreamURLs(t *testing.T) {
 	if strings.Contains(out, ".m3u8") {
 		t.Errorf("catalog contains a stream URL; only channel pages are allowed:\n%s", out)
 	}
-	if !strings.Contains(out, "neterra.tv/live/btv") {
-		t.Errorf("btv channel page missing from catalog:\n%s", out)
+	if !strings.Contains(out, "neterra.tv/live/100171") {
+		t.Errorf("channel page missing from catalog:\n%s", out)
 	}
 	if strings.Count(out, "#EXTINF") != 2 {
 		t.Errorf("expected 2 entries, got:\n%s", out)
@@ -371,9 +378,29 @@ func TestNeterraStreamHeadersHaveNoCookie(t *testing.T) {
 
 // The two regex families must match the shapes the site actually emits.
 func TestNeterraRegexes(t *testing.T) {
+	// The current sign-in form: a hidden input, which is the primary shape.
+	inputPage := []byte(`<form method="POST" action="/sign-in">
+  <input type="hidden" name="_token" value="InputToken0123456789">
+  <input name="username">
+</form>`)
+	if m := neterraCSRFInputRE.FindSubmatch(inputPage); m == nil || string(m[1]) != "InputToken0123456789" {
+		t.Errorf("CSRF input regex missed the hidden field: %v", m)
+	}
+	// Attribute order is not guaranteed.
+	reorderPage := []byte(`<input value="ReorderToken0123456789" name="_token" type="hidden">`)
+	if m := neterraCSRFInputRE2.FindSubmatch(reorderPage); m == nil || string(m[1]) != "ReorderToken0123456789" {
+		t.Errorf("reordered CSRF input regex missed the field: %v", m)
+	}
+	// Older shapes stay supported.
 	csrfPage := []byte(`<script>window.__BOOT__={"CSRF_TOKEN":"AbCdEf0123456789xyz","user":null}</script>`)
 	if m := neterraCSRFRE.FindSubmatch(csrfPage); m == nil || string(m[1]) != "AbCdEf0123456789xyz" {
 		t.Errorf("CSRF regex missed the bootstrap token: %v", m)
+	}
+	if !neterraSignedRE.Match([]byte(`{"SIGNED":true,"user":{}}`)) {
+		t.Error("signed-in marker not detected")
+	}
+	if neterraSignedRE.Match([]byte(`{"SIGNED":false}`)) {
+		t.Error("signed-out marker matched as signed in")
 	}
 	metaPage := []byte(`<meta name="csrf-token" content="MetaToken0123456789">`)
 	if m := neterraCSRFMetaRE.FindSubmatch(metaPage); m == nil || string(m[1]) != "MetaToken0123456789" {
@@ -492,10 +519,7 @@ func neterraStub(t *testing.T, signInPage string, postStatus int, postBody strin
 			if r.Header.Get("User-Agent") != neterraUserAgent {
 				t.Errorf("post UA = %q", r.Header.Get("User-Agent"))
 			}
-			// A real sign-in only issues a session cookie when the account is
-			// accepted, so mirror that: the cookie follows the username in the
-			// echoed page.
-			if postStatus == http.StatusOK && strings.Contains(postBody, "user@example.com") {
+			if postStatus == http.StatusOK && strings.Contains(postBody, `"SIGNED":true`) {
 				http.SetCookie(w, &http.Cookie{Name: "neterra_session", Value: "s3cret", Path: "/"})
 			}
 			w.WriteHeader(postStatus)
@@ -505,8 +529,16 @@ func neterraStub(t *testing.T, signInPage string, postStatus int, postBody strin
 				t.Error("/live fetched before the sign-in POST")
 			}
 			_, _ = w.Write([]byte(`
-<a href="/live/btv"><span class="title">БТВ</span><img src="/i/btv.png"></a>
-<a href="/live/nova-tv"><span class="title">Нова ТВ</span></a>`))
+<li><a class="playlist-item" href="/live/100171" title="БНТ 1"><img src="/i/bnt1.png"></a>
+  <div class="js-pl-favorite" data-id="100171"></div></li>
+<li><a class="playlist-item" href="/live/100361" title="БНТ 3"></a>
+  <div class="js-pl-favorite" data-id="100361"></div></li>`))
+		case strings.HasPrefix(r.URL.Path, "/live/play/"):
+			if !posted {
+				t.Error("play endpoint fetched before the sign-in POST")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"link":"https:\/\/edge.neterra.tv\/live\/hls\/index.m3u8","url":{"play":"x"}}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -516,10 +548,12 @@ func neterraStub(t *testing.T, signInPage string, postStatus int, postBody strin
 	return srv
 }
 
-const neterraSignInPageWithToken = `<script>window.__BOOT__={"CSRF_TOKEN":"Token0123456789abc"}</script>`
+const neterraSignInPageWithToken = `<form method="POST" action="/sign-in">
+  <input type="hidden" name="_token" value="Token0123456789abc">
+</form>`
 
 func TestNeterraLoginSuccess(t *testing.T) {
-	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `welcome user@example.com`)
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `{"SIGNED":true}`)
 	pointNeterraAt(t, srv.URL)
 
 	status, channels, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw")
@@ -548,8 +582,7 @@ func TestNeterraLoginNoSubscription(t *testing.T) {
 }
 
 func TestNeterraLoginBadCredentials(t *testing.T) {
-	// A failed sign-in re-renders the form: no username, and no session cookie
-	// is issued, which is what the check keys on.
+	// A failed sign-in re-renders the form: no signed-in marker and no cookie.
 	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `<p>Invalid credentials</p>`)
 	pointNeterraAt(t, srv.URL)
 
@@ -594,7 +627,7 @@ func TestNeterraLoginServerError(t *testing.T) {
 // cookie is persisted and reloaded, so no password is needed again.
 func TestNeterraSessionPersistsAcrossReload(t *testing.T) {
 	dir := t.TempDir()
-	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `user@example.com`)
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `{"SIGNED":true}`)
 	pointNeterraAt(t, srv.URL)
 
 	if _, _, err := SetNeterraCredentials(dir, "user@example.com", "pw"); err != nil {
@@ -635,5 +668,57 @@ func TestNeterraSessionPersistsAcrossReload(t *testing.T) {
 	}
 	if !found {
 		t.Error("cookie jar was not restored from disk")
+	}
+}
+
+// The play endpoint returns JSON, not a player page.
+func TestScrapeNeterraStreamJSON(t *testing.T) {
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `{"SIGNED":true}`)
+	pointNeterraAt(t, srv.URL)
+
+	if _, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+
+	got, err := refreshNeterraStream(t.Context(), nil, neterraUpstream+"/live/100171")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if got != "https://edge.neterra.tv/live/hls/index.m3u8" {
+		t.Errorf("stream = %q", got)
+	}
+
+	// The resolved URL is cached, and the cache is keyed by id.
+	if entry, ok := bgTVStreamGet(neterraScraperID + ":100171"); !ok || entry.url != got {
+		t.Errorf("cache entry missing or wrong: %+v ok=%v", entry, ok)
+	}
+}
+
+// A play reply with no link must fail cleanly rather than return an empty URL.
+func TestScrapeNeterraStreamNoLink(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sign-in" && r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(neterraSignInPageWithToken))
+			return
+		}
+		if r.URL.Path == "/sign-in" && r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"SIGNED":true}`))
+			return
+		}
+		if r.URL.Path == "/live" {
+			_, _ = w.Write([]byte(`<a href="/live/100171" title="БНТ 1"></a>`))
+			return
+		}
+		// The play endpoint answers, but with nothing playable.
+		_, _ = w.Write([]byte(`{"link":"","error":"not entitled"}`))
+	}))
+	defer srv.Close()
+	pointNeterraAt(t, srv.URL)
+
+	if _, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if _, err := refreshNeterraStream(t.Context(), nil, neterraUpstream+"/live/100171"); err == nil {
+		t.Fatal("expected an error when the play reply carries no link")
 	}
 }

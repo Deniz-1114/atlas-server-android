@@ -950,6 +950,20 @@ private fun NeterraCredentialsBlock(
         }
         StatusBadge(label = statusLabel, tint = statusTint, dot = true)
 
+        // "unreachable" covers several failures (no network, a changed sign-in
+        // page, an HTTP error), so the underlying reason is shown rather than
+        // left to guesswork.
+        if (!connected && !result?.error.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = result!!.error,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
         if (connected && result != null && result.expiresIn > 0) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
