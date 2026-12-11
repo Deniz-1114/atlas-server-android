@@ -174,7 +174,7 @@ func TestBGFirstStreamResolvesRelativeManifest(t *testing.T) {
 		t.Error("without a page a relative manifest must not be returned")
 	}
 	// The escaped-slash form and an unquoted URL are both common.
-	body = []byte("<script>src=https:\/\/mx86.glebul.com\/live\/a\/index.m3u8</script>")
+	body = []byte(`<script>src=https:\/\/mx86.glebul.com\/live\/a\/index.m3u8</script>`)
 	if got, err := firstBGTVStreamIn(body); err != nil || !strings.Contains(got, "mx86.glebul.com/live/a/index.m3u8") {
 		t.Errorf("escaped/unquoted manifest not read: %q %v", got, err)
 	}
