@@ -208,7 +208,12 @@ func (h *Handler) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
-	base := h.clientBaseURL(r)
+	// Only computed once there is something to link: a handler without a
+	// config is still allowed to answer an empty search.
+	base := ""
+	if len(hits) > 0 {
+		base = h.clientBaseURL(r)
+	}
 	results := make([]musicTrack, 0, len(hits))
 	for _, hit := range hits {
 		if hit.VideoID == "" {
@@ -236,7 +241,7 @@ func (h *Handler) handleMusicSearch(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleMusicResolve(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id := strings.TrimSpace(q.Get("id"))
-	base := h.clientBaseURL(r)
+	base := func() string { return h.clientBaseURL(r) }
 
 	// A search term is resolved through search so the client needs one call.
 	if id == "" {
@@ -255,7 +260,7 @@ func (h *Handler) handleMusicResolve(w http.ResponseWriter, r *http.Request) {
 		id = hits[0].VideoID
 	}
 
-	track, _, err := h.resolveMusic(r.Context(), id, base)
+	track, _, err := h.resolveMusic(r.Context(), id, base())
 	if err != nil {
 		writeJSONError(w, err.Error(), http.StatusBadGateway)
 		return
@@ -269,8 +274,6 @@ func (h *Handler) handleMusicResolve(w http.ResponseWriter, r *http.Request) {
 // and must never redirect to googlevideo: that URL needs a specific
 // User-Agent and expires.
 func (h *Handler) handleMusicStream(w http.ResponseWriter, r *http.Request, path string) {
-	base := h.clientBaseURL(r)
-
 	id := strings.TrimSpace(strings.TrimPrefix(path, "/music/stream"))
 	id = strings.TrimPrefix(id, "/")
 	// Tolerate /stream/<id>.mp3 style suffixes so a client can hint the type.
@@ -295,6 +298,9 @@ func (h *Handler) handleMusicStream(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 
+	// Resolved after the id is known valid: a bad request must not need the
+	// handler to be fully configured.
+	base := h.clientBaseURL(r)
 	track, src, err := h.resolveMusic(r.Context(), id, base)
 	if err != nil {
 		writeJSONError(w, err.Error(), http.StatusBadGateway)
