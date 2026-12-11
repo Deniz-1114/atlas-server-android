@@ -173,7 +173,8 @@ func TestBGTVExpiryOfReadsSignedExpiry(t *testing.T) {
 func TestBGTVSignedURLCacheRenewsBeforeExpiry(t *testing.T) {
 	resetBGTVState()
 	now := time.Now()
-	bgTVStreamPut("btv-hd", bgTVStreamEntry{
+	// The cache is keyed per site; a bare slug would never be found.
+	bgTVStreamPut(bgTVScraperID+":btv-hd", bgTVStreamEntry{
 		url:       "https://cdn11.glebul.com/btv/index.m3u8?e=1&hash=a",
 		expiresAt: now.Add(90 * time.Minute),
 		renewsAt:  now.Add(80 * time.Minute),
