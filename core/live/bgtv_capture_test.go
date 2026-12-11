@@ -34,10 +34,13 @@ func TestCapturedStreamLifecycle(t *testing.T) {
 		t.Errorf("a capture leaked to another channel: %q", got)
 	}
 
-	// An expired capture is dropped, not served.
-	StoreCapturedStream(site, id, "", "https://x.y/z.m3u8?e=1", 2*time.Hour)
+	// A URL whose own signature has expired is not stored at all, and it must not
+	// leave an older, also-dead entry behind.
+	if entry := StoreCapturedStream(site, id, "", "https://x.y/z.m3u8?e=1", 2*time.Hour); entry.URL != "" {
+		t.Errorf("an already-expired URL was stored: %+v", entry)
+	}
 	if got := lookupCapturedStream(site, id); got != "" {
-		t.Errorf("expired capture served: %q", got)
+		t.Errorf("expired/last entry served: %q", got)
 	}
 }
 

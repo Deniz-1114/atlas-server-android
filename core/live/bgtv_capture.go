@@ -80,11 +80,17 @@ func captureKey(siteID, channelID string) string {
 func StoreCapturedStream(siteID, channelID, playerURL, streamURL string, ttl time.Duration) capturedEntry {
 	now := time.Now()
 	expiresAt := now.Add(ttl)
-	if expiry, ok := signedURLExpiry(streamURL); ok && expiry.After(now) {
+	if expiry, ok := signedURLExpiry(streamURL); ok {
+		// The URL's own signature is the truth: if it has already expired there
+		// is nothing worth keeping, and pretending otherwise just caches a dead
+		// link for the next playback.
+		if !expiry.After(now) {
+			return capturedEntry{}
+		}
 		expiresAt = expiry
 	}
-	if expiresAt.Before(now.Add(time.Minute)) {
-		expiresAt = now.Add(time.Minute)
+	if strings.TrimSpace(streamURL) == "" {
+		return capturedEntry{}
 	}
 	entry := capturedEntry{
 		URL:       strings.TrimSpace(streamURL),

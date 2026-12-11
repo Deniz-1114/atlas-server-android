@@ -311,10 +311,12 @@ func bgDevToolsTargets(ctx context.Context, port int) []string {
 // bgManifestsIn pulls the manifest URLs out of any text: a page, a resource
 // list, a JSON body.
 func bgManifestsIn(body []byte) []string {
+	// Unescape first: a manifest assigned in JavaScript is written with \/
+	// instead of /, so the pattern would not see it otherwise.
+	text := strings.ReplaceAll(string(body), `\/`, "/")
 	var out []string
-	for _, raw := range bgDirectManifestRE.FindAll(body, -1) {
-		u := strings.TrimRight(strings.TrimSpace(string(raw)), `\"),`)
-		u = strings.ReplaceAll(u, `\/`, "/")
+	for _, raw := range bgDirectManifestRE.FindAll([]byte(text), -1) {
+		u := strings.TrimRight(strings.TrimSpace(string(raw)), `"'),`)
 		if u != "" {
 			out = append(out, u)
 		}
