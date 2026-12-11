@@ -82,6 +82,12 @@ func musicCacheGet(videoID string) (musicCacheEntry, bool) {
 }
 
 func musicCachePut(videoID string, e musicCacheEntry) {
+	// Stamp the entry here rather than trusting every caller to do it: an
+	// unstamped entry reads as infinitely old and would be evicted at once,
+	// which is a silent cache miss rather than an error.
+	if e.fetched.IsZero() {
+		e.fetched = time.Now()
+	}
 	musicMu.Lock()
 	defer musicMu.Unlock()
 	if len(musicCache) >= musicCacheMax {

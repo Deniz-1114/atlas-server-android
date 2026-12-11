@@ -272,3 +272,41 @@ func TestMusicStreamSetsSourceHeader(t *testing.T) {
 		t.Fatal("CORS must be set even on errors, or the TV client sees a network failure")
 	}
 }
+
+func TestMusicCacheExpiry(t *testing.T) {
+	ResetMusicCacheForTest()
+	defer ResetMusicCacheForTest()
+
+	musicCachePut("old", musicCacheEntry{track: musicTrack{VideoID: "old"}})
+	// Age the entry past the TTL by hand and confirm it is not served.
+	musicMu.Lock()
+	e := musicCache["old"]
+	e.fetched = e.fetched.Add(-2 * musicCacheTTL)
+	musicCache["old"] = e
+	musicMu.Unlock()
+
+	if _, ok := musicCacheGet("old"); ok {
+		t.Fatal("an entry older than the TTL must not be served")
+	}
+	musicMu.Lock()
+	_, still := musicCache["old"]
+	musicMu.Unlock()
+	if still {
+		t.Fatal("an expired entry should be dropped on read")
+	}
+}
+
+func TestMusicCacheStampsFetched(t *testing.T) {
+	// Guards the bug behind TestMusicCacheHitAndMiss: an entry stored without
+	// a timestamp used to read as infinitely old.
+	ResetMusicCacheForTest()
+	defer ResetMusicCacheForTest()
+
+	musicCachePut("vid", musicCacheEntry{track: musicTrack{VideoID: "vid"}})
+	musicMu.Lock()
+	got := musicCache["vid"].fetched
+	musicMu.Unlock()
+	if got.IsZero() {
+		t.Fatal("musicCachePut must stamp fetched; a zero time means instant expiry")
+	}
+}
