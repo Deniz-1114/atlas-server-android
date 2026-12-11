@@ -125,9 +125,27 @@ setInterval(scanPerformance, 1200);
 
 frame.addEventListener('load', () => {
   stateEl.textContent = 'Player loaded — press play if it does not start itself.';
-  try {
-    frame.contentWindow.performance.getEntriesByType('resource').forEach(e => remember(e.name));
-  } catch (_) { /* cross-origin: its requests still show up in the resource log */ }
+  const src = frame.src || '';
+  if (src.indexOf('/api/live/capture/proxy') === 0) {
+    // Same origin: read the frame's own requests, which is the whole point of
+    // proxying it. Do not trust a first read; players start on a timer.
+    const scan = () => {
+      try {
+        frame.contentWindow.performance.getEntriesByType('resource').forEach(e => remember(e.name));
+      } catch (_) {}
+    };
+    scan();
+    let n = 0;
+    const t = setInterval(() => { scan(); if (++n > 40) clearInterval(t); }, 800);
+    // Click into the frame for the person: an overlay sometimes eats the first tap.
+    try {
+      const d = frame.contentDocument;
+      if (d && !d.querySelector('[data-atlas-clicked]')) {
+        const btn = d.querySelector('video, .player, #player');
+        if (btn) { btn.setAttribute('data-atlas-clicked', '1'); btn.click(); }
+      }
+    } catch (_) {}
+  }
 });
 
 // The address can also be pasted: the player's own URL is in the address bar of
@@ -142,8 +160,13 @@ document.getElementById('paste').addEventListener('input', e => {
   if (v.indexOf('.m3u8') >= 0) { remember(v); saveBtn.disabled = false; chosen = v; }
 });
 
+// The player is served through our own origin when it is one of ours: that
+// defeats same-origin framing rules, and it lets this page read the frame's
+// resource timings, which a cross-origin iframe forbids. If the proxy refuses,
+// fall back to framing the player directly.
 if (PLAYER) {
-  frame.src = PLAYER;
+  frame.src = '/api/live/capture/proxy?u=' + encodeURIComponent(PLAYER);
+  frame.addEventListener('error', () => { frame.src = PLAYER; }, { once: true });
 } else {
   frame.src = 'about:blank';
   stateEl.textContent = 'No player address was given for this channel.';

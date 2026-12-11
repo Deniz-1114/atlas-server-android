@@ -385,6 +385,7 @@ func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
 	}
 
 	out["browser"] = bgBrowserPath()
+	gated := false
 	tried := make([]map[string]string, 0, 4)
 	players := profile.playerCandidatesFromPage(body, pageURL, slug)
 	out["player_candidates"] = players
@@ -403,8 +404,16 @@ func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
 			out["result"] = "resolved from a player"
 			return out
 		}
-		entry["error"] = "no HLS URL in the player page"
 		entry["player_bytes"] = strconv.Itoa(len(pbody))
+		if looksGated(pbody) {
+			// The CDN answered with its bot/ad-block wall. No header, no cookie
+			// and no retry fixes that from a server: only a real browser passes
+			// it, which is what the capture page runs.
+			entry["error"] = "the player host answered with a bot/ad-block gate, not a player"
+			gated = true
+			continue
+		}
+		entry["error"] = "no HLS URL in the player page"
 		tried = append(tried, entry)
 	}
 	out["players"] = tried
@@ -421,7 +430,12 @@ func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
 			return out
 		}
 	}
-	out["result"] = "no player produced a stream"
+	if gated {
+		out["gated"] = true
+		out["result"] = "the player host gates server requests; capture it in a browser (/live/capture)"
+	} else {
+		out["result"] = "no player produced a stream"
+	}
 	return out
 }
 
@@ -440,6 +454,12 @@ func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (st
 // scraping it is enough. When it does not, the players the page embeds are tried
 // one by one.
 func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSiteProfile, slug string) (string, error) {
+	// 0. A manifest a browser captured for this channel. Nothing server-side can
+	// beat a URL that a real browser already fetched and that has not expired.
+	if captured := lookupCapturedStream(profile.ID, slug); captured != "" {
+		return captured, nil
+	}
+
 	// 1. A site with a fixed PlayerPath resolves straight to the player.
 	if target := profile.playerURL(slug); target != "" {
 		body, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(target), target)
@@ -512,11 +532,6 @@ func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSi
 		} else if err != nil {
 			lastErr = err
 		}
-	}
-
-	// 5. A manifest a person captured in a real browser, pasted into the app.
-	if captured := lookupCapturedStream(profile.ID, slug); captured != "" {
-		return captured, nil
 	}
 
 	if lastErr == nil {

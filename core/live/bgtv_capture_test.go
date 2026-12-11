@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +115,48 @@ func TestBGRankManifestsPrefersTopLevel(t *testing.T) {
 	// The raw scan finds a manifest in a JS assignment too.
 	if got := bgManifestsIn([]byte(`x.file="https:\/\/cdn.example\/live\/a\/index.m3u8"`)); len(got) == 0 {
 		t.Error("escaped-slash manifest not found")
+	}
+}
+
+// The CDN in front of these players answers a plain request with an ad-block or
+// bot wall. That is a different failure from "the page has no stream", and the
+// diagnose output must say so instead of blaming the channel.
+func TestBGLooksGated(t *testing.T) {
+	gated := [][]byte{
+		[]byte(`<h2>Адблокер за реклами!</h2><p>Изглежда, че сте активирали AdBlocker.</p>`),
+		[]byte(`<title>Just a moment...</title><div>Performing security verification</div>`),
+		[]byte(`<form><p>Please enable JavaScript and cookies to continue</p></form>`),
+	}
+	for _, body := range gated {
+		if !looksGated(body) {
+			t.Errorf("gate page not recognised: %.60s", body)
+		}
+	}
+	// A real player page must not be called a gate.
+	player := []byte(`<script>jwplayer("p").setup({file:"https://cdn11.glebul.com/live/nova/index.m3u8?e=1&hash=x"});</script>`)
+	if looksGated(player) {
+		t.Error("a real player page was reported as gated")
+	}
+	if looksGated(nil) {
+		t.Error("an empty body is not a gate")
+	}
+}
+
+// A captured manifest must be used before any scraping, so a channel that needs a
+// browser capture stops hitting the gate on every playback.
+func TestBGCapturedStreamWinsOverScraping(t *testing.T) {
+	SetCaptureStorePath(t.TempDir())
+	const slug = "60-nova-tv"
+	stream := "https://cdn11.glebul.com/live/nova/index.m3u8?e=4102444800&hash=x"
+	StoreCapturedStream(gledaiTVScraperID, slug, "https://cdn.gledaitv.live/embed.php?my=nova", stream, time.Hour)
+
+	// A client that would fail the network entirely: if the scraper were used,
+	// this would return an error instead of the captured URL.
+	got, err := refreshBGTVStreamForced(context.Background(), nil, "https://www.gledaitv.live/watch-tv/60/nova-tv-online")
+	if err != nil {
+		t.Fatalf("captured stream not used: %v", err)
+	}
+	if got != stream {
+		t.Errorf("got %q, want the captured %q", got, stream)
 	}
 }

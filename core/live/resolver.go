@@ -598,10 +598,10 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 		detail := "no source for this channel resolved to a stream"
 		if ch.StreamURL != "" {
 			// The page was fetched but the stream lives behind the page's player,
-			// so say where the failure actually was.
-			detail = "the site's player gave no stream (open the capture page to run the player in your browser)"
+			// so say where the failure actually was - and how to get past it.
+			detail = "the site's player gave no stream; open /live/capture?id=" + url.QueryEscape(targetID) + " to run the player in your own browser and save the address"
 		}
-		return nil, fmt.Errorf("live: no live stream found for %q (%s; upstream page: %s)", targetID, detail, ch.StreamURL)
+		return nil, fmt.Errorf("live: no live stream found for %q (%s)", targetID, detail)
 	}
 
 	// If a specific source preference was given, move matching candidates to the front

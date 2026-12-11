@@ -471,6 +471,20 @@ func (p *bgSiteProfile) playerURLsForSlug(slug string) []string {
 	}
 }
 
+// bgPlayerGateRE matches the pages these CDNs return instead of a player when the
+// request does not look like a real browser session: the ad-block wall, a bot
+// check, a security interstitial. A 200 KB body with none of them and no .m3u8
+// is a gate, and saying "no stream in the page" hides the reason.
+var bgPlayerGateRE = regexp.MustCompile(`(?i)(адблокер|adblock|ad-?blocker|just a moment|checking your browser|cf-browser-verification|security verification|are you a robot|captcha|enable javascript|изглежда, че сте активирали)`)
+
+// looksGated reports whether a body is a gate page rather than a player.
+func looksGated(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return bgPlayerGateRE.Match(body)
+}
+
 // bgPlayerDirs are the paths on a player page that hold the streamer
 // configuration. The embed is deliberately thin: it loads a directory that works
 // out the signed manifest itself, so a player that shows no .m3u8 anywhere still
@@ -539,6 +553,27 @@ func (p *bgSiteProfile) playerEndpointsFromPage(body []byte, pageURL string) []s
 		out = append(out, raw)
 	}
 	return out
+}
+
+// BGProfileForURL exposes the profile a URL belongs to (used by the capture
+// proxy, which must refuse every host it does not own).
+func BGProfileForURL(raw string) *bgSiteProfile { return bgSiteForURL(raw) }
+
+// BGSameSite reports whether a URL is on the profile's own hosts.
+func BGSameSite(p *bgSiteProfile, raw string) bool {
+	if p == nil {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return bgHostMatches(p, u.Hostname())
+}
+
+// BGFetchPlayerPage fetches a player page for the capture proxy.
+func BGFetchPlayerPage(ctx context.Context, p *bgSiteProfile, target string) ([]byte, error) {
+	return fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, p.headersWithReferer(target, p.referer()), target)
 }
 
 // SplitScrapedChannelID splits a catalog id ("tv:bgtv_gledai_60-nova-tv") into

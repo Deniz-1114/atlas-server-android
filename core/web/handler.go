@@ -145,6 +145,8 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveCapturePage(w, r)
 	case path == "/live/capture" && r.Method == http.MethodPost:
 		h.handleLiveCaptureSubmit(w, r)
+	case path == "/live/capture/proxy" && r.Method == http.MethodGet:
+		h.handleLiveCaptureProxy(w, r)
 	case path == "/live/epg" && r.Method == http.MethodGet:
 		h.handleLiveEPG(w, r)
 	case path == "/live/extra-sources" && r.Method == http.MethodGet:
@@ -798,6 +800,38 @@ func (h *Handler) handleLiveCapturePage(w http.ResponseWriter, r *http.Request) 
 		"{{PLAYER}}", html.EscapeString(player),
 	).Replace(liveCaptureHTML)
 	_, _ = io.WriteString(w, page)
+}
+
+// handleLiveCaptureProxy serves one of our scraped player pages through the
+// server, for the capture page.
+//
+// Why a proxy and not just an <iframe>: these players put a device-block overlay
+// over the video on phones ("rotate your device", "open on desktop") and often
+// refuse to be framed at all. Served same-origin into the capture page the
+// overlay is still there but the player is ours to inspect; more importantly the
+// capture page can read the frame's resource timings, which a cross-origin
+// iframe forbids. Only same-site player hosts are proxied.
+func (h *Handler) handleLiveCaptureProxy(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimSpace(r.URL.Query().Get("u"))
+	if target == "" {
+		http.Error(w, "missing u parameter", http.StatusBadRequest)
+		return
+	}
+	profile := live.BGProfileForURL(target)
+	if profile == nil || !live.BGSameSite(profile, target) {
+		http.Error(w, "not a player of a supported site", http.StatusForbidden)
+		return
+	}
+	body, err := live.BGFetchPlayerPage(r.Context(), profile, target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	// Same-origin framing of our own page.
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	_, _ = w.Write(body)
 }
 
 // handleLiveCaptureSubmit stores a manifest captured by the page above.
