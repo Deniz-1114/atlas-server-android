@@ -84,13 +84,10 @@ func TestParseNeterraChannelList(t *testing.T) {
 	body := []byte(`
 <nav><a href="/sign-in" title="Вход">Sign in</a></nav>
 <ul class="playlist-items">
-  <li><a class="playlist-item" href="/live/100171" title="БНТ 1"><img src="/img/bnt1.png"></a>
-      <div class="js-pl-favorite playlist-item__favorite" data-id="100171"></div></li>
-  <li><a class="playlist-item" href="/live/100361" title="БНТ 3"><img src="https://assets.neterra.tv/bnt3.png"></a>
-      <div class="js-pl-favorite playlist-item__favorite" data-id="100361"></div></li>
-  <li><a class="playlist-item" href="/live/100227" title="БНТ 2"></a>
-      <div class="js-pl-favorite playlist-item__favorite" data-id="100227"></div></li>
-  <li><a class="playlist-item" href="/live/100171" title="ДУБЛЕ"></a></li>
+  <li><a class="playlist-item" href="/live/100171" data-id="100171"><span class="playlist-item__title">БНТ 1</span><img src="/img/bnt1.png"></a></li>
+  <li><a class="playlist-item" href="/live/100361" data-id="100361"><span class="playlist-item__title">БНТ 3</span><img src="https://assets.neterra.tv/bnt3.png"></a></li>
+  <li><a class="playlist-item" href="/live/100227" data-id="100227"><span class="playlist-item__title">БНТ 2</span></a></li>
+  <li><a class="playlist-item" href="/live/100171" data-id="100171"><span class="playlist-item__title">ДУБЛЕ</span></a></li>
 </ul>
 <a href="/videos/movies" title="Movies">Movies</a>
 <a href="/videos/12345-film" title="A Film">A Film</a>
@@ -105,7 +102,7 @@ func TestParseNeterraChannelList(t *testing.T) {
 		t.Errorf("unexpected ids: %+v", list)
 	}
 	if list[0].Name != "БНТ 1" {
-		t.Errorf("first name = %q, want БНТ 1 (from the title attribute)", list[0].Name)
+		t.Errorf("first name = %q, want БНТ 1 (from span.playlist-item__title)", list[0].Name)
 	}
 	if list[1].Logo != "https://assets.neterra.tv/bnt3.png" {
 		t.Errorf("second logo = %q, want the absolute CDN URL", list[1].Logo)
@@ -533,10 +530,10 @@ func neterraStub(t *testing.T, signInPage string, postStatus int, postBody strin
 				t.Error("/live fetched before the sign-in POST")
 			}
 			_, _ = w.Write([]byte(`
-<li><a class="playlist-item" href="/live/100171" title="БНТ 1"><img src="/i/bnt1.png"></a>
-  <div class="js-pl-favorite" data-id="100171"></div></li>
-<li><a class="playlist-item" href="/live/100361" title="БНТ 3"></a>
-  <div class="js-pl-favorite" data-id="100361"></div></li>`))
+<li><a class="playlist-item" href="/live/100171" data-id="100171">
+      <span class="playlist-item__title">БНТ 1</span><img src="/i/bnt1.png"></a></li>
+<li><a class="playlist-item" href="/live/100361" data-id="100361">
+      <span class="playlist-item__title">БНТ 3</span></a></li>`))
 		case strings.HasPrefix(r.URL.Path, "/live/play/"):
 			if !posted {
 				t.Error("play endpoint fetched before the sign-in POST")
@@ -710,7 +707,7 @@ func TestScrapeNeterraStreamNoLink(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/live" {
-			_, _ = w.Write([]byte(`<a href="/live/100171" title="БНТ 1"></a>`))
+			_, _ = w.Write([]byte(`<a class="playlist-item" href="/live/100171" data-id="100171"><span class="playlist-item__title">БНТ 1</span></a>`))
 			return
 		}
 		// The play endpoint answers 200, but explains instead of linking.
@@ -729,5 +726,38 @@ func TestScrapeNeterraStreamNoLink(t *testing.T) {
 	// The site's own explanation must survive into the error.
 	if !strings.Contains(err.Error(), "not included") {
 		t.Errorf("err = %v, want the site's reason", err)
+	}
+}
+
+// The site has used a title attribute instead of the span; both must work.
+func TestParseNeterraChannelListTitleAttribute(t *testing.T) {
+	body := []byte(`<a href="/live/100171" data-id="100171" title="БНТ 1"></a>`)
+	list := parseNeterraChannelList(body, neterraUpstream)
+	if len(list) != 1 || list[0].Name != "БНТ 1" {
+		t.Fatalf("got %+v, want one channel named БНТ 1", list)
+	}
+}
+
+// An id-only anchor (no href id, no title text) must still yield a channel.
+func TestParseNeterraChannelListDataIDOnly(t *testing.T) {
+	body := []byte(`<a class="playlist-item" href="#" data-id="100171"><span class="playlist-item__title">БНТ 1</span></a>`)
+	list := parseNeterraChannelList(body, neterraUpstream)
+	if len(list) != 1 {
+		t.Fatalf("got %d channels, want 1: %+v", len(list), list)
+	}
+	if list[0].ID != "100171" || list[0].URL != "https://neterra.tv/live/100171" {
+		t.Errorf("channel = %+v", list[0])
+	}
+}
+
+// Losing the markup must degrade to id-only channels, never to an empty list.
+func TestNeterraChannelsFromIDsFallback(t *testing.T) {
+	body := []byte(`<div data-id="100171"></div><div data-id="100361"></div><div data-id="not-an-id"></div>`)
+	list := neterraChannelsFromIDs(body)
+	if len(list) != 2 {
+		t.Fatalf("got %d channels, want 2: %+v", len(list), list)
+	}
+	if list[0].ID != "100171" || !strings.HasPrefix(list[0].URL, neterraUpstream+"/live/") {
+		t.Errorf("channel = %+v", list[0])
 	}
 }

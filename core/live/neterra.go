@@ -307,18 +307,27 @@ func neterraClientLocked() *http.Client {
 				Expires int64 `json:"expires"`
 			}
 			if json.Unmarshal(raw, &stored) == nil {
-				byHost := make(map[string][]*http.Cookie)
-				for _, c := range stored.Cookies {
-					byHost[c.Domain] = append(byHost[c.Domain], &http.Cookie{
-						Name: c.Name, Value: c.Value, Domain: c.Domain, Path: c.Path,
-					})
-				}
-				for host, cookies := range byHost {
-					u, err := url.Parse("https://" + host)
-					if err != nil {
-						continue
+				// Replay the cookies for the *current* upstream host. The
+				// persisted domain may be a different spelling of the same site
+				// (neterra.tv vs www.neterra.tv), and a cookie scoped to the
+				// wrong host is silently ignored — which made a restored
+				// session look expired and the listing empty.
+				base, err := url.Parse(neterraUpstream + "/")
+				if err == nil && base.Host != "" {
+					cookies := make([]*http.Cookie, 0, len(stored.Cookies))
+					for _, c := range stored.Cookies {
+						if c.Name == "" {
+							continue
+						}
+						cookies = append(cookies, &http.Cookie{
+							Name:  c.Name,
+							Value: c.Value,
+							Path:  "/",
+						})
 					}
-					jar.SetCookies(u, cookies)
+					if len(cookies) > 0 {
+						jar.SetCookies(base, cookies)
+					}
 				}
 				if stored.Expires > 0 {
 					neterraAcc.expires = time.Unix(stored.Expires, 0)
@@ -354,7 +363,7 @@ func neterraPersistSessionLocked() {
 	}{Expires: neterraAcc.expires.Unix()}
 	for _, c := range client.Jar.Cookies(base) {
 		out.Cookies = append(out.Cookies, cookieJSON{
-			Name: c.Name, Value: c.Value, Domain: base.Hostname(), Path: c.Path,
+			Name: c.Name, Value: c.Value, Domain: base.Hostname(), Path: "/",
 		})
 	}
 	if len(out.Cookies) == 0 {
@@ -501,7 +510,20 @@ func neterraListLocked(ctx context.Context) ([]neterraChannel, error) {
 	}
 	list := parseNeterraChannelList(body, neterraUpstream)
 	if len(list) == 0 {
-		return nil, errors.New("neterra: channel list was empty (markup changed or session rejected)")
+		// Fall back to ids anywhere in the page. Losing names and logos is far
+		// better than losing every channel because one attribute moved.
+		list = neterraChannelsFromIDs(body)
+	}
+	if len(list) == 0 {
+		// Name the two things that actually produce this: the page did not
+		// render a list, or the parser no longer matches it.
+		signedIn := neterraSignedRE.Match(body)
+		log.Printf("[LIVE] neterra: empty channel list (%d bytes, signed_in=%t, data_ids=%d)",
+			len(body), signedIn, len(neterraDataIDRE.FindAllSubmatch(body, -1)))
+		return nil, fmt.Errorf(
+			"neterra: channel list was empty (%d bytes fetched, signed_in=%t); "+
+				"the /live page rendered no channel links",
+			len(body), signedIn)
 	}
 	neterraAcc.channels = list
 	neterraAcc.channelsAt = time.Now()
@@ -536,15 +558,6 @@ func neterraGet(ctx context.Context, client *http.Client, target string) ([]byte
 // parseNeterraChannelList converts the /live page into M3U. Only links that look
 // like channel pages are kept; nav, sidebar and VOD links are dropped.
 func parseNeterraChannelList(body []byte, base string) []neterraChannel {
-	// The page carries data-id on a sibling element, so build an id set first and
-	// use it to disambiguate anchors whose href is relative or rewritten.
-	ids := make(map[string]bool)
-	for _, m := range neterraDataIDRE.FindAllSubmatch(body, -1) {
-		if id := strings.TrimSpace(string(m[1])); id != "" {
-			ids[id] = true
-		}
-	}
-
 	var out []neterraChannel
 	seen := make(map[string]bool)
 	for _, m := range neterraChannelRE.FindAllSubmatch(body, -1) {
@@ -563,10 +576,15 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 		}
 		id := neterraChannelIDFromURL(abs)
 		if id == "" {
-			// Fall back to the sibling rank marker when the href has no id.
-			if dm := neterraDataIDRE.FindStringSubmatch(attrs); dm != nil && ids[dm[1]] {
+			// The anchor itself carries data-id in the current markup. Older
+			// builds put it on a sibling element, so the id is also accepted
+			// from the surrounding list item via neterraDataIDRE on the body.
+			if dm := neterraDataIDRE.FindStringSubmatch(attrs); dm != nil {
 				id = strings.TrimSpace(dm[1])
 			}
+		}
+		if id != "" && !neterraIDRE.MatchString(id) {
+			id = ""
 		}
 		if id == "" || seen[id] {
 			continue
@@ -653,6 +671,26 @@ func neterraDiscoverM3U(ctx context.Context) (string, error) {
 }
 
 // isNeterraChannelPage reports whether a URL is a Neterra channel page that
+// neterraChannelsFromIDs is the last-resort listing: any numeric data-id on the
+// page is treated as a channel. It yields working playback with plain names.
+func neterraChannelsFromIDs(body []byte) []neterraChannel {
+	var out []neterraChannel
+	seen := make(map[string]bool)
+	for _, m := range neterraDataIDRE.FindAllSubmatch(body, -1) {
+		id := strings.TrimSpace(string(m[1]))
+		if id == "" || !neterraIDRE.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, neterraChannel{
+			ID:   id,
+			Name: "Neterra " + id,
+			URL:  neterraChannelPageURL(id),
+		})
+	}
+	return out
+}
+
 // isNeterraChannelPage reports whether a URL is a channel page to resolve on demand.
 func isNeterraChannelPage(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
