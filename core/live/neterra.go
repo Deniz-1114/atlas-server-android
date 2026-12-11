@@ -567,18 +567,18 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 			continue
 		}
 		href := strings.TrimSpace(hm[1])
-		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "javascript:") {
+		// A playlist anchor may legitimately be href="#": the id and title come
+		// from data-id and the inner span, and the href is decoration. Only
+		// outright empty hrefs are useless.
+		if href == "" {
 			continue
 		}
-		abs := neterraAbsURL(base, href)
-		if abs == "" {
-			continue
-		}
-		id := neterraChannelIDFromURL(abs)
+
+		id := neterraChannelIDFromURL(neterraAbsURL(base, href))
 		if id == "" {
-			// The anchor itself carries data-id in the current markup. Older
-			// builds put it on a sibling element, so the id is also accepted
-			// from the surrounding list item via neterraDataIDRE on the body.
+			// The anchor itself carries data-id in the current markup; older
+			// builds put it on a sibling element, which the page-wide scan in
+			// the logging path still accounts for.
 			if dm := neterraDataIDRE.FindStringSubmatch(attrs); dm != nil {
 				id = strings.TrimSpace(dm[1])
 			}
@@ -591,6 +591,13 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 		}
 
 		inner := string(m[2])
+		// An image-only anchor with no name anywhere is an icon, not a channel.
+		if strings.TrimSpace(neterraTagRE.ReplaceAllString(inner, "")) == "" && neterraImgRE.Match([]byte(inner)) {
+			if tm := neterraAnchorTitleRE.FindStringSubmatch(attrs); tm == nil || strings.TrimSpace(tm[1]) == "" {
+				continue
+			}
+		}
+
 		name := ""
 		if tm := neterraAnchorTitleRE.FindStringSubmatch(attrs); tm != nil {
 			name = strings.TrimSpace(html.UnescapeString(tm[1]))
