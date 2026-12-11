@@ -491,6 +491,19 @@ func looksGated(body []byte) bool {
 // has one reachable through these.
 var bgPlayerDirs = []string{"/stream/", "/config/", "/playlist/", "/link/", "/get/", "/api/stream/"}
 
+// bgPlayerDirPath puts a directory next to the player page it belongs to:
+// embed.php -> /stream/, not the site root.
+func bgPlayerDirPath(playerPath, dir string) string {
+	playerPath = strings.TrimRight(playerPath, "/")
+	if i := strings.LastIndex(playerPath, "/"); i >= 0 {
+		playerPath = playerPath[:i]
+	}
+	if playerPath == "" {
+		return "/" + strings.TrimLeft(dir, "/")
+	}
+	return playerPath + "/" + strings.TrimLeft(dir, "/")
+}
+
 // bgAbsoluteURLRE finds any absolute http(s) URL, stream or not, so a player
 // page can be mined for the endpoints it calls.
 var bgAbsoluteURLRE = regexp.MustCompile(`["']?(https?://[^"'\s<>]+)["']?`)
@@ -520,8 +533,11 @@ func (p *bgSiteProfile) playerEndpointsFromPage(body []byte, pageURL string) []s
 		seen[abs] = true
 		out = append(out, abs)
 	}
+	// The directories only exist on the player's host (the CDN), and only make
+	// sense relative to the player path. Guessing them on the site host just
+	// produces 404s like www.gledaitv.live/stream/.
 	for _, dir := range bgPlayerDirs {
-		addRelative(dir)
+		addRelative(bgPlayerDirPath(base.Path, dir))
 	}
 	// The player name the page was requested with (?my=) is the safest key.
 	my := strings.TrimSpace(base.Query().Get("my"))
@@ -530,10 +546,10 @@ func (p *bgSiteProfile) playerEndpointsFromPage(body []byte, pageURL string) []s
 	}
 	if my != "" {
 		for _, dir := range bgPlayerDirs {
-			addRelative(dir + url.QueryEscape(my))
-			addRelative(dir + url.QueryEscape(my) + ".m3u8")
+			addRelative(bgPlayerDirPath(base.Path, dir) + url.QueryEscape(my))
+			addRelative(bgPlayerDirPath(base.Path, dir) + url.QueryEscape(my) + ".m3u8")
 		}
-		addRelative("/m3u8/" + url.QueryEscape(my))
+		addRelative(bgPlayerDirPath(base.Path, "/m3u8/") + url.QueryEscape(my))
 	}
 	// Any absolute URL the page itself mentions on its own hosts.
 	for _, m := range bgAbsoluteURLRE.FindAllSubmatch(body, -1) {
@@ -606,7 +622,11 @@ func PlayerURLForChannel(channelID string) string {
 	if profile == nil {
 		return ""
 	}
-	players := profile.playerURLsForSlug(siteChannelID)
+	// The player key is the channel's slug without its numeric id: the site
+	// embeds embed.php?my=nova-tv for /watch-tv/60/nova-tv-online. Passing the
+	// whole "60-nova-tv" produces embed.php?my=60-nova-tv, which is not a player.
+	_, slug, _ := splitBGChannelID(siteChannelID)
+	players := profile.playerURLsForSlug(slug)
 	if len(players) == 0 {
 		return ""
 	}

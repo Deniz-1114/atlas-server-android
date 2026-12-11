@@ -385,4 +385,17 @@
     <string name="health_chip_ac">AC Power</string>
     <string name="health_chip_temp">%1$.1f°C</string>
     <string name="health_chip_recoveries">Recoveries: %1$d</string>
+    <string name="capture_title">Run the player and save the stream</string>
+    <string name="capture_hint">Some players only work in a real browser. Press play in the player below; when it starts, the stream address is captured and you can save it to the server.</string>
+    <string name="capture_hint_found">Stream address captured. Save it to use it for this channel.</string>
+    <string name="capture_status_opening">Opening the player…</string>
+    <string name="capture_status_found">Stream address found.</string>
+    <string name="capture_save">Save to server</string>
+    <string name="capture_saving">Saving…</string>
+    <string name="capture_save_failed">Could not save. Try again.</string>
+    <string name="capture_close">Close</string>
+    <string name="capture_no_player">This channel has no player page to run.</string>
+    <string name="capture_saved">Stream saved for this channel.</string>
+    <string name="capture_action">Capture stream</string>
+    <string name="capture_channel_label">Channel id, e.g. bgtv_gledai_60-nova-tv</string>
 </resources>

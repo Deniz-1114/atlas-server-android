@@ -80,10 +80,14 @@ func TestBGPlayerEndpointsStayOnSite(t *testing.T) {
 		}
 	}
 	joined := strings.Join(got, "\n")
-	for _, want := range []string{"/stream/", "/config/"} {
+	// Directories belong next to the player page on the CDN, not on the site.
+	for _, want := range []string{"https://cdn.gledaitv.live/stream/", "https://cdn.gledaitv.live/config/"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing player directory %q in:\n%s", want, joined)
 		}
+	}
+	if strings.Contains(joined, "www.gledaitv.live/stream/") {
+		t.Errorf("guessed a player directory on the site host:\n%s", joined)
 	}
 }
 
@@ -158,5 +162,21 @@ func TestBGCapturedStreamWinsOverScraping(t *testing.T) {
 	}
 	if got != stream {
 		t.Errorf("got %q, want the captured %q", got, stream)
+	}
+}
+
+// The capture page must be pointed at an actual player, not at "<id>-<slug>":
+// the site embeds embed.php?my=nova-tv for /watch-tv/60/nova-tv-online.
+func TestBGPlayerURLForChannelUsesSlugOnly(t *testing.T) {
+	got := PlayerURLForChannel("tv:bgtv_gledai_60-nova-tv")
+	if !strings.HasSuffix(got, "embed.php?my=nova-tv") {
+		t.Fatalf("player url = %q, want ...embed.php?my=nova-tv", got)
+	}
+	if strings.Contains(got, "my=60-nova-tv") {
+		t.Fatalf("the numeric id leaked into the player key: %q", got)
+	}
+	// A non-scraped channel has no player page.
+	if got := PlayerURLForChannel("tv:TRT1.tr"); got != "" {
+		t.Errorf("unexpected player url for a plain channel: %q", got)
 	}
 }
