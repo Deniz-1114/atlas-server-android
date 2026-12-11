@@ -824,6 +824,10 @@ func (h *Handler) handleLiveCaptureSubmit(w http.ResponseWriter, r *http.Request
 		return
 	}
 	entry := live.StoreCapturedStream(site, channelID, body.Player, stream, 2*time.Hour)
+	if entry.URL == "" {
+		writeJSONError(w, "that stream address has already expired — capture it again", http.StatusBadRequest)
+		return
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status":     "ok",
 		"channel":    channel,
