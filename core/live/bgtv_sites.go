@@ -20,6 +20,7 @@ package live
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -42,6 +43,11 @@ type bgSiteProfile struct {
 	// PagePath builds the public channel page path for a slug.
 	PagePath func(slug string) string
 	// PlayerPath builds the player page path for a slug.
+	//
+	// It may be nil. Some sites put several players on a channel and it depends
+	// on the channel which one carries the stream (gledaitv has "Player 1" and
+	// "Player 2" and channels differ), so the player URL is then read from the
+	// channel page rather than guessed.
 	PlayerPath func(slug string) string
 	// ListPath is the page that lists channels, used for discovery.
 	ListPath string
@@ -82,9 +88,11 @@ var bgSites = []bgSiteProfile{
 		PagePath: func(slug string) string {
 			return "/watch-tv/" + strings.Trim(slug, "/") + "-online"
 		},
-		PlayerPath: func(slug string) string {
-			return "/embed.php?my=" + url.QueryEscape(slug)
-		},
+		// The channel page embeds the player, and which player it is varies by
+		// channel (some work on "Player 1", some on "Player 2"). A fixed
+		// /embed.php?my=<slug> guess is therefore wrong for a large part of the
+		// catalog, so the player URL is discovered per channel instead.
+		PlayerPath: nil,
 		// The slug is not always followed by "-online": gledaitv also links
 		// /watch-tv/79/bulgaria-on-air with no suffix, so the marker is optional.
 		// The page builder appends "-online" itself, which that URL shape accepts.
@@ -133,6 +141,9 @@ func (p *bgSiteProfile) pageURL(slug string) string {
 
 // playerURL is the absolute player page for a slug.
 func (p *bgSiteProfile) playerURL(slug string) string {
+	if p.PlayerPath == nil {
+		return ""
+	}
 	base := p.Host
 	if p.CDNHost != "" {
 		base = p.CDNHost
@@ -247,6 +258,15 @@ const (
 	gledaiTVUpstream  = "https://www.gledaitv.live"
 )
 
+// bgPlayerEmbedRE finds a player page a channel page embeds. Both a full URL and
+// a bare embed path have been seen across the shared CMS.
+var bgPlayerEmbedRE = regexp.MustCompile(`(?i)(?:src|href|file|url)\s*[=:]\s*["']([^"']*embed[^"']*)["']`)
+var bgPlayerEmbedRE2 = regexp.MustCompile(`(?i)["'](https?://[^"'\s]*/embed[^"'\s]*)["']`)
+
+// bgPlayerSlugRE extracts the channel a player URL was requested for (?my=<slug>
+// or ?id=<slug>), so a player link for another channel is never scraped.
+var bgPlayerSlugRE = regexp.MustCompile(`(?i)[?&](?:my|id)=([a-z0-9_-]+)`)
+
 // isBGScrapeSource reports whether a preset id is a scraped BG site.
 func isBGScrapeSource(id string) bool {
 	return bgSiteByID(id) != nil
@@ -259,4 +279,56 @@ func discoverBGScrapeSource(ctx context.Context, id string, client *http.Client)
 		return "", errNotBGTVPage
 	}
 	return discoverBGTVSiteM3U(ctx, profile, client)
+}
+
+
+// bgPlayerURLs returns the player pages a channel page embeds, absolute and
+// de-duplicated. A channel that carries two players yields both, in page order,
+// so the scraper can fall through from the broken one to the working one.
+func (p *bgSiteProfile) playersFromChannelPage(body []byte, pageURL string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		abs := bgAbsURL(pageURL, raw)
+		if abs == "" {
+			return
+		}
+		u, err := url.Parse(abs)
+		if err != nil || u.Host == "" {
+			return
+		}
+		// Only follow URLs that belong to this site or its CDN.
+		if !bgHostMatches(p, u.Hostname()) {
+			return
+		}
+		key := u.Scheme + "://" + strings.ToLower(u.Host) + u.Path + "?" + u.RawQuery
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, abs)
+	}
+	for _, re := range []*regexp.Regexp{bgPlayerEmbedRE, bgPlayerEmbedRE2} {
+		for _, m := range re.FindAllSubmatch(body, -1) {
+			add(html.UnescapeString(string(m[1])))
+		}
+	}
+	return out
+}
+
+// bgAbsURL resolves href against page.
+func bgAbsURL(page, href string) string {
+	base, err := url.Parse(strings.TrimSpace(page))
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return ""
+	}
+	return base.ResolveReference(ref).String()
 }

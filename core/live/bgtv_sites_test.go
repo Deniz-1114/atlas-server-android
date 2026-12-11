@@ -53,10 +53,10 @@ func TestBGProfileURLs(t *testing.T) {
 	if got := gle.pageURL("nova-tv"); got != "https://www.gledaitv.live/watch-tv/nova-tv-online" {
 		t.Fatalf("gledaitv page url: %s", got)
 	}
-	// The player lives on the CDN host, not the public one: that is the URL
-	// the site actually embeds.
-	if got := gle.playerURL("nova-tv"); got != "https://cdn.gledaitv.live/embed.php?my=nova-tv" {
-		t.Fatalf("gledaitv player url: %s", got)
+	// gledaitv has no fixed player: which player a channel uses varies, so the
+	// player URL is read from the channel page rather than guessed.
+	if got := gle.playerURL("nova-tv"); got != "" {
+		t.Fatalf("gledaitv should have no fixed player url, got %s", got)
 	}
 }
 
@@ -244,6 +244,53 @@ func TestGledaiTVAnchorHandlesMissingOnlineSuffix(t *testing.T) {
 	for i, w := range want {
 		if got := string(matches[i][1]); got != w {
 			t.Errorf("anchor %d slug = %q, want %q", i, got, w)
+		}
+	}
+}
+
+// A channel page that embeds two players must yield both, in page order, and
+// only for the same site.
+func TestGledaiTVPlayersFromChannelPage(t *testing.T) {
+	p := bgSiteByID(gledaiTVScraperID)
+	page := []byte(`
+<div class="player-tabs">
+  <a href="#player1">Player 1</a><a href="#player2">Player 2</a>
+</div>
+<iframe src="https://cdn.gledaitv.live/embed.php?my=nova-tv"></iframe>
+<script>
+  var player2 = { file: "https://cdn.gledaitv.live/embed2.php?my=nova-tv&type=html" };
+</script>
+<iframe src="https://evil.example/embed.php?my=nova-tv"></iframe>
+`)
+	got := p.playersFromChannelPage(page, "https://www.gledaitv.live/watch-tv/60/nova-tv-online")
+	if len(got) != 2 {
+		t.Fatalf("got %d players, want 2: %q", len(got), got)
+	}
+	for _, u := range got {
+		if !strings.Contains(u, "cdn.gledaitv.live") {
+			t.Errorf("player %q is not on the site's CDN", u)
+		}
+	}
+	if !strings.Contains(got[0], "embed.php") || !strings.Contains(got[1], "embed2.php") {
+		t.Errorf("players are not in page order: %q", got)
+	}
+}
+
+// A player URL for another channel must be recognised and skipped.
+func TestBGPlayerSlugExtraction(t *testing.T) {
+	cases := map[string]string{
+		"https://cdn.gledaitv.live/embed.php?my=nova-tv":              "nova-tv",
+		"https://cdn.gledaitv.live/embed2.php?my=btv&type=html":       "btv",
+		"https://www.seirsanduk.online/?id=bnt-1":                     "bnt-1",
+		"https://cdn.gledaitv.live/embed.php":                         "",
+	}
+	for in, want := range cases {
+		got := ""
+		if m := bgPlayerSlugRE.FindStringSubmatch(in); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("slug from %q = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -299,11 +299,56 @@ func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (st
 // scrapeBGTVStreamFor reads a site's player page and pulls the jwplayer file:
 // URL out of it. The player page is the only place the signed HLS URL lives.
 func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSiteProfile, slug string) (string, error) {
-	target := profile.playerURL(slug)
-	body, err := fetchBGTVSite(ctx, client, profile, target)
+	// A site with a fixed PlayerPath resolves straight to the player.
+	if target := profile.playerURL(slug); target != "" {
+		body, err := fetchBGTVSite(ctx, client, profile, target)
+		if err != nil {
+			return "", err
+		}
+		u, err := firstBGTVStreamIn(body)
+		if err != nil {
+			return "", fmt.Errorf("%s channel %q: %w", profile.ID, slug, err)
+		}
+		return u, nil
+	}
+
+	// Otherwise the channel page says which players exist for this channel, and
+	// which one works varies per channel: gledaitv serves some channels on
+	// "Player 1" and others only on "Player 2". Try each in page order and keep
+	// the first that yields a URL.
+	pageURL := profile.pageURL(slug)
+	pageBody, err := fetchBGTVSite(ctx, client, profile, pageURL)
 	if err != nil {
 		return "", err
 	}
+	players := profile.playersFromChannelPage(pageBody, pageURL)
+
+	var lastErr error
+	for _, player := range players {
+		// Never resolve a player that belongs to a different channel.
+		if m := bgPlayerSlugRE.FindStringSubmatch(player); m != nil && !strings.EqualFold(m[1], slug) {
+			continue
+		}
+		body, err := fetchBGTVSite(ctx, client, profile, player)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if u, err := firstBGTVStreamIn(body); err == nil {
+			return u, nil
+		} else {
+			lastErr = err
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("%s channel %q: channel page embeds no player", profile.ID, slug)
+	}
+	return "", lastErr
+}
+
+// firstBGTVStreamIn extracts the first usable HLS URL from a player page,
+// preferring https.
+func firstBGTVStreamIn(body []byte) (string, error) {
 	// Prefer the explicit player assignment, then any quoted .m3u8 in the page.
 	candidates := make([]string, 0, 4)
 	for _, m := range bgTVFileRE.FindAllSubmatch(body, -1) {
@@ -328,7 +373,7 @@ func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSi
 	if first != "" {
 		return first, nil
 	}
-	return "", fmt.Errorf("%s channel %q: player page contains no HLS URL", profile.ID, slug)
+	return "", errors.New("player page contains no HLS URL")
 }
 
 func normaliseBGTVStreamURL(raw string) (string, bool) {
