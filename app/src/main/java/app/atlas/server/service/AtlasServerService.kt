@@ -788,7 +788,9 @@ class AtlasServerService : Service() {
                 password
             )
             AtlasJson.decodeFromString(NeterraAuthResult.serializer(), raw)
-        }.getOrElse { NeterraAuthResult(status = "unreachable", error = it.message) }
+        }.getOrElse {
+            NeterraAuthResult(status = "unreachable", error = it.message.orEmpty())
+        }
 
         fun getNeterraStatus(): NeterraAuthResult = runCatching {
             val raw = Mobile.getNeterraStatus()
