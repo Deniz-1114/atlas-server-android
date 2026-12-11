@@ -899,6 +899,7 @@ private fun SourceResultBadges(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NeterraCredentialsBlock(
     username: String,

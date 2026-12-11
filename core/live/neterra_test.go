@@ -1,8 +1,8 @@
 package live
 
 import (
+	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,12 +139,17 @@ func TestNeterraCatalogHasNoStreamURLs(t *testing.T) {
 	neterraAcc.user, neterraAcc.pass = "viewer", "secret"
 	neterraAcc.session = time.Now()
 	neterraAcc.expires = time.Now().Add(time.Hour)
+	// A non-nil client plus an unexpired session means discover renders the
+	// cached list without touching the network.
+	savedClient := neterraAcc.client
+	neterraAcc.client = &http.Client{Timeout: time.Second}
 	neterraAcc.mu.Unlock()
 	defer func() {
 		neterraAcc.mu.Lock()
 		neterraAcc.channels = savedChannels
 		neterraAcc.user, neterraAcc.pass = savedUser, savedPass
 		neterraAcc.session, neterraAcc.expires = savedSession, savedExpires
+		neterraAcc.client = savedClient
 		neterraAcc.channelsAt = time.Time{}
 		neterraAcc.mu.Unlock()
 	}()
@@ -391,12 +396,25 @@ func TestNeterraDiscoverWithoutCredentials(t *testing.T) {
 // Scraping a channel page with no session must surface the login requirement,
 // not a URL.
 func TestScrapeNeterraStreamRequiresLogin(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`<script>{"link":"https:\/\/edge.neterra.tv\/x.m3u8"}</script>`))
-	}))
-	defer srv.Close()
+	// No credentials, so discovery must refuse before any network call.
+	neterraAcc.mu.Lock()
+	savedUser, savedPass := neterraAcc.user, neterraAcc.pass
+	savedChannels, savedAt := neterraAcc.channels, neterraAcc.channelsAt
+	neterraAcc.user, neterraAcc.pass = "", ""
+	neterraAcc.channels, neterraAcc.channelsAt = nil, time.Time{}
+	neterraAcc.mu.Unlock()
+	t.Cleanup(func() {
+		neterraAcc.mu.Lock()
+		neterraAcc.user, neterraAcc.pass = savedUser, savedPass
+		neterraAcc.channels, neterraAcc.channelsAt = savedChannels, savedAt
+		neterraAcc.mu.Unlock()
+	})
 
-	// Point the extractor at the test server via its own body, bypassing hosts.
+	if _, err := neterraDiscoverM3U(t.Context()); !errors.Is(err, errNeterraNotLoggedIn) {
+		t.Fatalf("discover err = %v, want errNeterraNotLoggedIn", err)
+	}
+
+	// The link extractor itself still works against a realistic fixture.
 	body := []byte(`<script>{"link":"https:\/\/edge.neterra.tv\/x.m3u8"}</script>`)
 	m := neterraLinkRE.FindSubmatch(body)
 	if m == nil {
