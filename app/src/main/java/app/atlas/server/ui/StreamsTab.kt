@@ -43,7 +43,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +51,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,9 +59,7 @@ import app.atlas.server.data.AUTO_REFRESH_OPTIONS
 import app.atlas.server.data.BUILTIN_PLAYLIST_PRESETS
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPrefsSummary
-import app.atlas.server.data.CREDENTIAL_PRESET_IDS
 import app.atlas.server.data.CustomM3USource
-import app.atlas.server.data.NeterraAuthResult
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerSettings
@@ -71,7 +67,6 @@ import app.atlas.server.data.SourceMergeResult
 import app.atlas.server.data.StreamHealthSummary
 import app.atlas.server.data.deriveSourceNameFromUrl
 import app.atlas.server.data.isValidHttpUrl
-import app.atlas.server.service.AtlasServerService
 import app.atlas.server.ui.components.ActionPillButton
 import app.atlas.server.ui.components.ButtonVariant
 import app.atlas.server.ui.components.MetricTile
@@ -116,7 +111,6 @@ internal fun StreamsTabContent(
     onToggleEpgRegion: (String) -> Unit,
     onAddCustomEpgUrl: (String) -> Unit,
     onRemoveCustomEpgUrl: (String) -> Unit,
-    onPersistNeterraUsername: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -126,29 +120,6 @@ internal fun StreamsTabContent(
     var nameInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
-
-    // Neterra.TV account state. The password lives only in this composition
-    // (and, after a successful sign-in, as a session cookie inside the Go
-    // engine). It is cleared from the field as soon as it has been used.
-    var neterraUser by remember { mutableStateOf("") }
-    var neterraPass by remember { mutableStateOf("") }
-    var neterraBusy by remember { mutableStateOf(false) }
-    var neterraResult by remember { mutableStateOf<NeterraAuthResult?>(null) }
-    var neterraStatus by remember { mutableStateOf<NeterraAuthResult?>(null) }
-
-    LaunchedEffect(Unit) {
-        neterraStatus = withContext(Dispatchers.IO) {
-            AtlasServerService.getNeterraStatus()
-        }
-    }
-
-    // Pre-fill the account field once the stored settings arrive, unless the
-    // user has already typed something.
-    LaunchedEffect(settings.neterraUsername) {
-        if (settings.neterraUsername.isNotBlank() && neterraUser.isBlank()) {
-            neterraUser = settings.neterraUsername
-        }
-    }
 
     val resultsById = remember(catalogStats) {
         catalogStats?.sources.orEmpty().associateBy { it.id }
@@ -358,77 +329,17 @@ internal fun StreamsTabContent(
                 val isEnabled = preset.id in settings.enabledBuiltinPlaylists
                 val result = resultsById[preset.id]
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    val needsCredentials = preset.id in CREDENTIAL_PRESET_IDS
-                    val configured = neterraStatus?.configured == true &&
-                        neterraStatus?.sessionValid == true
                     SettingToggleRow(
                         title = preset.title,
                         description = preset.subtitle,
                         checked = isEnabled,
-                        // A credentialed preset cannot be switched on before a
-                        // session exists; the credentials form does that itself.
-                        enabled = !reloading && (!needsCredentials || configured),
+                        enabled = !reloading,
                         onCheckedChange = { checked -> onToggleBuiltin(preset.id, checked) }
                     )
                     if (isEnabled && result != null) {
                         SourceResultBadges(
                             result = result,
                             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-                        )
-                    }
-                    if (needsCredentials) {
-                        NeterraCredentialsBlock(
-                            username = neterraUser,
-                            password = neterraPass,
-                            busy = neterraBusy,
-                            result = neterraResult ?: neterraStatus,
-                            fieldColors = fieldColors,
-                            onUsernameChange = { neterraUser = it.take(128) },
-                            onPasswordChange = { neterraPass = it },
-                            onConnect = {
-                                scope.launch {
-                                    neterraBusy = true
-                                    val result = withContext(Dispatchers.IO) {
-                                        AtlasServerService.setNeterraCredentials(
-                                            context,
-                                            neterraUser.trim(),
-                                            neterraPass
-                                        )
-                                    }
-                                    neterraBusy = false
-                                    neterraResult = result
-                                    if (result.status == "ok") {
-                                        // The password has done its job.
-                                        neterraPass = ""
-                                        val user = neterraUser.trim()
-                                        onPersistNeterraUsername(user)
-                                        neterraStatus = withContext(Dispatchers.IO) {
-                                            AtlasServerService.getNeterraStatus()
-                                        }
-                                        onToggleBuiltin(preset.id, true)
-                                        onNotify(
-                                            "Neterra: ${result.channels} channels connected"
-                                        )
-                                    }
-                                }
-                            },
-                            onDisconnect = {
-                                scope.launch {
-                                    neterraBusy = true
-                                    withContext(Dispatchers.IO) {
-                                        AtlasServerService.clearNeterraCredentials()
-                                    }
-                                    neterraBusy = false
-                                    neterraPass = ""
-                                    neterraResult = null
-                                    neterraStatus = withContext(Dispatchers.IO) {
-                                        AtlasServerService.getNeterraStatus()
-                                    }
-                                    onPersistNeterraUsername("")
-                                    onToggleBuiltin(preset.id, false)
-                                    onNotify("Neterra: disconnected")
-                                }
-                            }
                         )
                     }
                 }
@@ -896,151 +807,6 @@ private fun SourceResultBadges(
                 )
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NeterraCredentialsBlock(
-    username: String,
-    password: String,
-    busy: Boolean,
-    result: NeterraAuthResult?,
-    fieldColors: androidx.compose.material3.TextFieldColors,
-    onUsernameChange: (String) -> Unit,
-    onPasswordChange: (String) -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit
-) {
-    val colors = AtlasThemeTokens.colors
-    val connected = result?.status == "ok"
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, top = 6.dp, bottom = 8.dp)
-    ) {
-        val statusLabel: String
-        val statusTint: androidx.compose.ui.graphics.Color
-        when (result?.status) {
-            "no_subscription" -> {
-                statusLabel = "Subscription not active on this account"
-                statusTint = colors.gold
-            }
-            "bad_credentials" -> {
-                statusLabel = "Wrong username or password"
-                statusTint = colors.error
-            }
-            "unreachable" -> {
-                statusLabel = "neterra.tv unreachable"
-                statusTint = colors.error
-            }
-            "ok" -> {
-                statusLabel = if (result.channels > 0) {
-                    "Connected · ${result.channels} channels"
-                } else {
-                    "Connected"
-                }
-                statusTint = colors.success
-            }
-            else -> {
-                statusLabel = "Not connected"
-                statusTint = colors.textSecondary
-            }
-        }
-        StatusBadge(label = statusLabel, tint = statusTint, dot = true)
-
-        // "unreachable" covers several failures (no network, a changed sign-in
-        // page, an HTTP error), so the underlying reason is shown rather than
-        // left to guesswork.
-        if (!connected && !result?.error.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = result!!.error,
-                color = colors.textSecondary,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-
-        if (connected && result != null && result.expiresIn > 0) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Session renews in ${result.expiresIn / 60} min",
-                color = colors.textSecondary,
-                fontSize = 11.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = username,
-            onValueChange = onUsernameChange,
-            label = { Text("Username") },
-            singleLine = true,
-            enabled = !busy,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            label = { Text("Password") },
-            singleLine = true,
-            enabled = !busy,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done
-            ),
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (busy) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = colors.accent,
-                strokeWidth = 2.dp
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ActionPillButton(
-                    text = if (connected) "Reconnect" else "Connect",
-                    icon = Icons.Rounded.NetworkCheck,
-                    enabled = username.isNotBlank() && password.isNotBlank(),
-                    onClick = onConnect
-                )
-                if (connected || result?.configured == true) {
-                    ActionPillButton(
-                        text = "Disconnect",
-                        onClick = onDisconnect,
-                        icon = Icons.Rounded.DeleteOutline,
-                        variant = ButtonVariant.SECONDARY
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "Your subscription is used from this device only. " +
-                "The password is never stored — only the resulting session.",
-            color = colors.textSecondary,
-            fontSize = 10.sp,
-            lineHeight = 14.sp
-        )
     }
 }
 

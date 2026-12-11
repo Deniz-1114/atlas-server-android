@@ -456,23 +456,6 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 			}
 			rawURL = refreshed
 		}
-		// Neterra is account-gated: unlike the sites above it has no anonymous
-		// page, so the channel URL can only be resolved once credentials are
-		// configured (see neterra.go).
-		if isNeterraChannelPage(rawURL) {
-			refreshed, err := refreshNeterraStream(ctx, &http.Client{Timeout: neterraFetchTimeout}, rawURL)
-			if err != nil {
-				log.Printf("[LIVE] neterra stream refresh failed for %q: %v", label, err)
-				return
-			}
-			rawURL = refreshed
-			hdr := neterraStreamHeaders()
-			if c := neterraSessionCookieHeader(); c != "" {
-				hdr["Cookie"] = c
-			}
-			addSource(makeLiveEntry(name, label, rawURL, hdr))
-			return
-		}
 		if ytID := providers.ExtractYouTubeID(rawURL); ytID != "" {
 			if ytSrc := providers.ExtractYouTubeInnertube(ctx, ytID); ytSrc != nil {
 				ytSrc.Name = name + " · YouTube"
