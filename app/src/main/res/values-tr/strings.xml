@@ -151,7 +151,7 @@
     <string name="settings_auth_invalid">Kullanıcı adı 1–64 harf, rakam, ., _, - olmalı. Parola 8–128 karakter olmalıdır.</string>
     <string name="settings_auth_saved">Erişim bilgileri kaydedildi.</string>
     <string name="settings_auth_need_creds">Doğrulamayı açmadan önce geçerli bir kullanıcı adı ve parola kaydedin.</string>
-    <string name="settings_password_generated">Yeni parola üretildi. Uygulamak için Bilgileri Kaydet'e dokunun.</string>
+    <string name="settings_password_generated">Yeni parola üretildi. Uygulamak için Bilgileri Kaydet\'e dokunun.</string>
 
     <!-- Settings: Background & Power -->
     <string name="settings_power_title">Arka Plan ve Güç</string>
@@ -264,7 +264,7 @@
     <string name="notif_running_local">Aktif • %1$s</string>
     <string name="notif_error">Hata: %1$s</string>
     <string name="notif_timeout">Android arka plan süre sınırı nedeniyle durduruldu. Yeniden başlatmak için dokunun.</string>
-    <string name="notif_boot_tap">Cihaz yeniden başlatıldı — Atlas Server'ı başlatmak için dokunun.</string>
+    <string name="notif_boot_tap">Cihaz yeniden başlatıldı — Atlas Server\'ı başlatmak için dokunun.</string>
     <string name="notif_action_stop">Durdur</string>
     <string name="notif_action_restart">Yeniden Başlat</string>
     <string name="err_start_failed">Sunucu başlatılamadı</string>
@@ -372,7 +372,7 @@
     <string name="settings_thermal_guard_desc">Cihaz ağır termal kısıtlamaya girerse veya pil sıcaklığı limite ulaşırsa sunucuyu otomatik duraklatır (−4°C düşüşte devam eder).</string>
     <string name="settings_thermal_limit">Maks. pil sıcaklığı:</string>
     <string name="settings_battery_guard_title">Düşük Pil Koruması</string>
-    <string name="settings_battery_guard_desc">Şarjda değilken pil eşiğin altına inerse otomatik duraklatır (pilsiz TV kutularında atlanır; şarjda veya +%5'te devam eder).</string>
+    <string name="settings_battery_guard_desc">Şarjda değilken pil eşiğin altına inerse otomatik duraklatır (pilsiz TV kutularında atlanır; şarjda veya +%5\'te devam eder).</string>
     <string name="settings_battery_limit">Altında duraklat:</string>
     <string name="settings_recovery_title">Cihaz Sağlığı ve Kurtarma İstatistikleri</string>
     <string name="settings_recovery_summary">Başlatma: %1$d • Beklenmedik kurtarma: %2$d</string>
