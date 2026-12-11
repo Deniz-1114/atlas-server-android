@@ -75,13 +75,20 @@ var bgSites = []bgSiteProfile{
 		// Public pages are /watch-tv/<numeric id>/<slug>-online. The id is not
 		// needed to resolve a stream, so the catalog stores the slug and the
 		// page is built with a path-only form that the site redirects to.
+		// The site links are /watch-tv/<id>/<slug>-online, and some are
+		// /watch-tv/<id>/<slug> with no suffix (/watch-tv/79/bulgaria-on-air).
+		// Both are stored as plain paths; see playerURL, which needs the idless
+		// form for the player.
 		PagePath: func(slug string) string {
 			return "/watch-tv/" + strings.Trim(slug, "/") + "-online"
 		},
 		PlayerPath: func(slug string) string {
 			return "/embed.php?my=" + url.QueryEscape(slug)
 		},
-		AnchorRE: regexp.MustCompile(`(?is)<a\b[^>]*href=["'][^"']*?/watch-tv/\d+/([a-z0-9-]+?)-online/?["'][^>]*>(.*?)</a>`),
+		// The slug is not always followed by "-online": gledaitv also links
+		// /watch-tv/79/bulgaria-on-air with no suffix, so the marker is optional.
+		// The page builder appends "-online" itself, which that URL shape accepts.
+		AnchorRE: regexp.MustCompile(`(?is)<a\b[^>]*href=["'][^"']*?/watch-tv/\d+/([a-z0-9-]+?)(?:-online)?/?["'][^>]*>(.*?)</a>`),
 	},
 }
 

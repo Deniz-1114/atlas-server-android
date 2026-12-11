@@ -223,3 +223,26 @@ func TestBGAnchorPatternsAreValid(t *testing.T) {
 		}
 	}
 }
+
+// gledaitv links some channels without the -online suffix
+// (/watch-tv/79/bulgaria-on-air). Those must be listed, not skipped.
+func TestGledaiTVAnchorHandlesMissingOnlineSuffix(t *testing.T) {
+	p := bgSiteByID(gledaiTVScraperID)
+	if p == nil {
+		t.Fatal("gledaitv profile missing")
+	}
+	fixture := []byte(`
+<a href="/watch-tv/60/nova-tv-online"><img src="/i/nova.png"></a>
+<a href="/watch-tv/79/bulgaria-on-air"><img src="/i/bgonair.png"></a>
+<a href="/watch-tv/61/btv-online"></a>`)
+	matches := p.AnchorRE.FindAllSubmatch(fixture, -1)
+	if len(matches) != 3 {
+		t.Fatalf("matched %d anchors, want 3: %q", len(matches), matches)
+	}
+	want := []string{"nova-tv", "bulgaria-on-air", "btv"}
+	for i, w := range want {
+		if got := string(matches[i][1]); got != w {
+			t.Errorf("anchor %d slug = %q, want %q", i, got, w)
+		}
+	}
+}
