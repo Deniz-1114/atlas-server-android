@@ -25,7 +25,9 @@ func TestBGProfilesAreWellFormed(t *testing.T) {
 			t.Fatalf("duplicate site id %q", p.ID)
 		}
 		seen[p.ID] = true
-		if p.PagePath == nil || p.PlayerPath == nil || p.AnchorRE == nil {
+		// PlayerPath is optional: a site with more than one player per channel
+		// discovers it from the channel page instead.
+		if p.PagePath == nil || p.AnchorRE == nil {
 			t.Fatalf("%s: missing builders or pattern", p.ID)
 		}
 		if !strings.HasPrefix(p.Host, "https://") {
