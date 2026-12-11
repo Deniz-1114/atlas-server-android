@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -41,10 +42,14 @@ import (
 // stable channel page, and the session-scoped stream URL is resolved at play time
 // and cached until shortly before the session expires.
 
+// The base URLs are variables so tests can point the client at a local stub.
+var (
+	neterraUpstream = "https://neterra.tv"
+	neterraReferer  = neterraUpstream + "/"
+)
+
 const (
 	neterraScraperID = "neterra"
-	neterraUpstream  = "https://neterra.tv"
-	neterraReferer   = neterraUpstream + "/"
 
 	neterraUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -502,12 +507,12 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 	var out []neterraChannel
 	seen := make(map[string]bool)
 	for _, m := range neterraChannelRE.FindAllSubmatch(body, -1) {
-		href := strings.TrimSpace(htmlUnescape(string(m[1])))
+		href := strings.TrimSpace(html.UnescapeString(string(m[1])))
 		if href == "" || strings.HasPrefix(href, "#") || strings.HasPrefix(href, "javascript:") {
 			continue
 		}
 		abs := neterraAbsURL(base, href)
-		if abs == "" || !neterraIsChannelPage(abs) {
+		if abs == "" || !isNeterraChannelPage(abs) {
 			continue
 		}
 		slug := neterraSlugFromURL(abs)
@@ -519,7 +524,7 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 		inner := string(m[2])
 		name := ""
 		if t := neterraTitleRE.FindSubmatch([]byte(inner)); t != nil {
-			name = strings.Join(strings.Fields(htmlUnescape(neterraTagRE.ReplaceAllString(string(t[1]), " "))), " ")
+			name = strings.Join(strings.Fields(html.UnescapeString(neterraTagRE.ReplaceAllString(string(t[1]), " "))), " ")
 		}
 		if name == "" {
 			name = strings.Join(strings.Fields(neterraTagRE.ReplaceAllString(inner, " ")), " ")
@@ -529,7 +534,7 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 		}
 		logo := ""
 		if img := neterraImgRE.FindSubmatch([]byte(inner)); img != nil {
-			logo = neterraAbsURL(base, htmlUnescape(string(img[1])))
+			logo = neterraAbsURL(base, html.UnescapeString(string(img[1])))
 		}
 		out = append(out, neterraChannel{Slug: slug, Name: name, Logo: logo, URL: abs})
 	}
@@ -614,25 +619,27 @@ func neterraAbsURL(base, href string) string {
 	return bu.ResolveReference(ru).String()
 }
 
-// neterraSlugFromURL extracts the last meaningful path segment of a channel page.
+// neterraSlugFromURL extracts the channel slug from a /live/<slug> page.
+//
+// Only the /live prefix qualifies. A bare last segment would also match the VOD
+// library (/videos/<slug>), the account pages and the sign-in form, and those
+// would then be scraped as if they were channels.
 func neterraSlugFromURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return ""
 	}
-	path := strings.Trim(u.Path, "/")
-	if path == "" {
-		return ""
-	}
-	segs := strings.Split(path, "/")
-	// /live and /videos are navigation, not channels.
-	skip := map[string]bool{"live": true, "videos": true, "sign-in": true, "sign-up": true}
-	for i := len(segs) - 1; i >= 0; i-- {
-		seg := strings.TrimSpace(segs[i])
-		if seg == "" || skip[seg] {
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	for i := 0; i < len(segs)-1; i++ {
+		if !strings.EqualFold(segs[i], "live") {
 			continue
 		}
-		return seg
+		// /live/<slug> and /live/<slug>/play are both acceptable.
+		slug := strings.TrimSpace(segs[i+1])
+		if slug == "" {
+			continue
+		}
+		return slug
 	}
 	return ""
 }
@@ -706,7 +713,7 @@ func scrapeNeterraStream(ctx context.Context, client *http.Client, pageURL strin
 		return "", fmt.Errorf("neterra channel %q: page contains no stream link (markup changed)", neterraSlugFromURL(pageURL))
 	}
 	raw := strings.ReplaceAll(string(m[1]), `\/`, "/")
-	raw = htmlUnescape(raw)
+	raw = html.UnescapeString(raw)
 	candidate, ok := normaliseBGTVStreamURL(raw)
 	if !ok {
 		return "", fmt.Errorf("neterra channel %q: extracted link is not a valid media URL", neterraSlugFromURL(pageURL))
@@ -756,16 +763,6 @@ func neterraClearStreamCache() {
 			delete(bgTVStreamCache.m, k)
 		}
 	}
-}
-
-// htmlUnescape is a tiny local helper so this file does not need a new import in
-// every call site; it mirrors the stdlib behaviour bgtv.go relies on.
-func htmlUnescape(s string) string {
-	r := strings.NewReplacer(
-		"&amp;", "&", "&lt;", "<", "&gt;", ">",
-		"&quot;", `"`, "&#39;", "'", "&#x27;", "'", "&#x2F;", "/",
-	)
-	return r.Replace(s)
 }
 
 // NeterraScraperID is the preset id for the neterra.tv source. Exported so the

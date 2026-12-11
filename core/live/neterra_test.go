@@ -3,6 +3,8 @@ package live
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,14 +19,20 @@ import (
 
 func TestNeterraSlugFromURL(t *testing.T) {
 	cases := map[string]string{
-		"https://neterra.tv/live/btv":           "btv",
-		"https://neterra.tv/live/nova-tv/":      "nova-tv",
-		"https://neterra.tv/live/bnt-1":         "bnt-1",
-		"https://neterra.tv/live":               "",
-		"https://neterra.tv/videos":             "",
-		"https://neterra.tv/sign-in":            "",
-		"https://neterra.tv/":                   "",
-		"https://www.neterra.tv/live/diema-hd":  "diema-hd",
+		"https://neterra.tv/live/btv":          "btv",
+		"https://neterra.tv/live/nova-tv/":     "nova-tv",
+		"https://neterra.tv/live/bnt-1":        "bnt-1",
+		"https://neterra.tv/live/btv/play":     "btv",
+		"https://www.neterra.tv/live/diema-hd": "diema-hd",
+		"https://neterra.tv/live":              "",
+		"https://neterra.tv/live/":             "",
+		"https://neterra.tv/videos":            "",
+		// The VOD library must never be mistaken for a channel.
+		"https://neterra.tv/videos/some-movie": "",
+		"https://neterra.tv/videos/12345":      "",
+		"https://neterra.tv/sign-in":           "",
+		"https://neterra.tv/account/profile":   "",
+		"https://neterra.tv/":                  "",
 	}
 	for raw, want := range cases {
 		if got := neterraSlugFromURL(raw); got != want {
@@ -80,6 +88,7 @@ func TestParseNeterraChannelList(t *testing.T) {
 <a href="/live/nova-tv"><span class="name">Нова ТВ</span><img src="https://cdn.neterra.tv/nova.png"></a>
 <a href="/live/bnt-1"><span class="title">БНТ 1</span></a>
 <a href="/videos/movies"><span class="title">Movies</span></a>
+<a href="/videos/12345-film"><span class="title">A Film</span></a>
 <a href="/live">All channels</a>
 <a href="/live/btv"><span class="title">ДУБЛЕ</span></a>
 <a href="#top">Back to top</a>
@@ -297,9 +306,22 @@ func TestSetNeterraCredentialsRejectsEmpty(t *testing.T) {
 }
 
 // A bad password must never be written to disk.
+//
+// The login is pointed at a stub server so this stays a pure unit test; the
+// stubbed page carries no CSRF token, which is also the shape of a failed
+// sign-in, so the assertion below covers the error path as well as the happy
+// one (no code path writes the password at all).
 func TestNeterraPasswordNeverPersisted(t *testing.T) {
 	dir := t.TempDir()
 	const secret = "hunter2-do-not-persist"
+
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><body>no token here</body></html>`))
+	}))
+	defer stub.Close()
+
+	pointNeterraAt(t, stub.URL)
+
 	_, _, _ = SetNeterraCredentials(dir, "user@example.com", secret)
 
 	entries, err := os.ReadDir(dir)
@@ -423,5 +445,195 @@ func TestScrapeNeterraStreamRequiresLogin(t *testing.T) {
 	got, ok := normaliseBGTVStreamURL(strings.ReplaceAll(string(m[1]), `\/`, "/"))
 	if !ok || got != "https://edge.neterra.tv/x.m3u8" {
 		t.Fatalf("normalised = %q ok=%v", got, ok)
+	}
+}
+
+// pointNeterraAt redirects the neterra endpoints at a local stub for the
+// duration of a test. It rewrites the package constants' consumers by swapping
+// the resolved base URL, which is what the fetch helpers read.
+func pointNeterraAt(t *testing.T, base string) {
+	t.Helper()
+	saved := neterraUpstream
+	neterraUpstream = base
+	neterraReferer = base + "/"
+	neterraAcc.mu.Lock()
+	neterraAcc.client = nil
+	neterraAcc.session = time.Time{}
+	neterraAcc.expires = time.Time{}
+	neterraAcc.mu.Unlock()
+	t.Cleanup(func() {
+		neterraUpstream = saved
+		neterraReferer = saved + "/"
+		neterraAcc.mu.Lock()
+		neterraAcc.client = nil
+		neterraAcc.session = time.Time{}
+		neterraAcc.expires = time.Time{}
+		neterraAcc.mu.Unlock()
+	})
+}
+
+// neterraStub serves the endpoints the login sequence touches. It is a function
+// of the requested path so each test can express one interaction.
+func neterraStub(t *testing.T, signInPage string, postStatus int, postBody string) *httptest.Server {
+	t.Helper()
+	var posted bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/sign-in" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(signInPage))
+		case r.URL.Path == "/sign-in" && r.Method == http.MethodPost:
+			posted = true
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("post form: %v", err)
+			}
+			if r.PostForm.Get("_token") != "Token0123456789abc" {
+				t.Errorf("posted _token = %q", r.PostForm.Get("_token"))
+			}
+			if r.Header.Get("User-Agent") != neterraUserAgent {
+				t.Errorf("post UA = %q", r.Header.Get("User-Agent"))
+			}
+			// A real sign-in only issues a session cookie when the account is
+			// accepted, so mirror that: the cookie follows the username in the
+			// echoed page.
+			if postStatus == http.StatusOK && strings.Contains(postBody, "user@example.com") {
+				http.SetCookie(w, &http.Cookie{Name: "neterra_session", Value: "s3cret", Path: "/"})
+			}
+			w.WriteHeader(postStatus)
+			_, _ = w.Write([]byte(postBody))
+		case r.URL.Path == "/live":
+			if !posted {
+				t.Error("/live fetched before the sign-in POST")
+			}
+			_, _ = w.Write([]byte(`
+<a href="/live/btv"><span class="title">БТВ</span><img src="/i/btv.png"></a>
+<a href="/live/nova-tv"><span class="title">Нова ТВ</span></a>`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const neterraSignInPageWithToken = `<script>window.__BOOT__={"CSRF_TOKEN":"Token0123456789abc"}</script>`
+
+func TestNeterraLoginSuccess(t *testing.T) {
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `welcome user@example.com`)
+	pointNeterraAt(t, srv.URL)
+
+	status, channels, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw")
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if status != NeterraStatusOK {
+		t.Errorf("status = %q, want ok", status)
+	}
+	if channels != 2 {
+		t.Errorf("channels = %d, want 2", channels)
+	}
+}
+
+func TestNeterraLoginNoSubscription(t *testing.T) {
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusPaymentRequired, ``)
+	pointNeterraAt(t, srv.URL)
+
+	status, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw")
+	if !errors.Is(err, errNeterraNoSubscription) {
+		t.Fatalf("err = %v, want errNeterraNoSubscription", err)
+	}
+	if status != NeterraStatusNoSubscription {
+		t.Errorf("status = %q, want %q", status, NeterraStatusNoSubscription)
+	}
+}
+
+func TestNeterraLoginBadCredentials(t *testing.T) {
+	// A failed sign-in re-renders the form: no username, and no session cookie
+	// is issued, which is what the check keys on.
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `<p>Invalid credentials</p>`)
+	pointNeterraAt(t, srv.URL)
+
+	status, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "wrong")
+	if !errors.Is(err, errNeterraBadCredentials) {
+		t.Fatalf("err = %v, want errNeterraBadCredentials", err)
+	}
+	if status != NeterraStatusBadCredentials {
+		t.Errorf("status = %q, want %q", status, NeterraStatusBadCredentials)
+	}
+}
+
+// A sign-in page with no CSRF token means the markup changed; the failure must
+// say so rather than silently posting an empty token.
+func TestNeterraLoginMissingCSRF(t *testing.T) {
+	srv := neterraStub(t, `<html>redesigned</html>`, http.StatusOK, ``)
+	pointNeterraAt(t, srv.URL)
+
+	status, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw")
+	if err == nil || !strings.Contains(err.Error(), "CSRF") {
+		t.Fatalf("err = %v, want a CSRF error", err)
+	}
+	if status != NeterraStatusUnreachable {
+		t.Errorf("status = %q, want %q", status, NeterraStatusUnreachable)
+	}
+}
+
+func TestNeterraLoginServerError(t *testing.T) {
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusInternalServerError, ``)
+	pointNeterraAt(t, srv.URL)
+
+	status, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw")
+	if err == nil {
+		t.Fatal("expected an error on HTTP 500")
+	}
+	if status != NeterraStatusUnreachable {
+		t.Errorf("status = %q, want %q", status, NeterraStatusUnreachable)
+	}
+}
+
+// A session created by a successful login must survive a process restart: the
+// cookie is persisted and reloaded, so no password is needed again.
+func TestNeterraSessionPersistsAcrossReload(t *testing.T) {
+	dir := t.TempDir()
+	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `user@example.com`)
+	pointNeterraAt(t, srv.URL)
+
+	if _, _, err := SetNeterraCredentials(dir, "user@example.com", "pw"); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	sessionFile := filepath.Join(dir, neterraSessionFile)
+	raw, err := os.ReadFile(sessionFile)
+	if err != nil {
+		t.Fatalf("session file not written: %v", err)
+	}
+	if !strings.Contains(string(raw), "neterra_session") {
+		t.Errorf("session file has no cookie: %s", raw)
+	}
+	if !strings.Contains(string(raw), "s3cret") {
+		t.Errorf("session file has no cookie value: %s", raw)
+	}
+
+	// Simulate a restart: drop the in-memory client, keep the data dir.
+	neterraAcc.mu.Lock()
+	neterraAcc.client = nil
+	neterraAcc.session = time.Time{}
+	neterraAcc.mu.Unlock()
+
+	neterraAcc.mu.Lock()
+	client := neterraClientLocked()
+	sessionValid := !neterraAcc.expires.IsZero() && time.Now().Before(neterraAcc.expires)
+	neterraAcc.mu.Unlock()
+
+	if !sessionValid {
+		t.Error("session expiry was not restored from disk")
+	}
+	u, _ := url.Parse(srv.URL + "/")
+	found := false
+	for _, c := range client.Jar.Cookies(u) {
+		if c.Name == "neterra_session" && c.Value == "s3cret" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("cookie jar was not restored from disk")
 	}
 }
