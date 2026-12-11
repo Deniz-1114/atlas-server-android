@@ -602,8 +602,16 @@ func isNeterraChannelPage(raw string) bool {
 	return neterraSlugFromURL(raw) != ""
 }
 
+// neterraHostMatches reports whether a host belongs to the site. It follows
+// neterraUpstream so the client can be pointed at a stub in tests; the real
+// host is always accepted too.
 func neterraHostMatches(host string) bool {
 	host = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(host), "www."))
+	if base, err := url.Parse(neterraUpstream); err == nil && base.Host != "" {
+		if host == strings.ToLower(strings.TrimPrefix(base.Hostname(), "www.")) {
+			return true
+		}
+	}
 	return host == "neterra.tv"
 }
 
