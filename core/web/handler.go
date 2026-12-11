@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -140,6 +141,10 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveSources(w, r)
 	case path == "/live/diagnose" && r.Method == http.MethodGet:
 		h.handleLiveDiagnose(w, r)
+	case path == "/live/capture" && r.Method == http.MethodGet:
+		h.handleLiveCapturePage(w, r)
+	case path == "/live/capture" && r.Method == http.MethodPost:
+		h.handleLiveCaptureSubmit(w, r)
 	case path == "/live/epg" && r.Method == http.MethodGet:
 		h.handleLiveEPG(w, r)
 	case path == "/live/extra-sources" && r.Method == http.MethodGet:
@@ -759,8 +764,72 @@ func (h *Handler) handleLiveDiagnose(w http.ResponseWriter, r *http.Request) {
 		"channel": ch,
 		"sources": sources,
 		"scraped": scraped,
+		// Where the person can run the player themselves if the server could
+		// not: /live/capture?id=<id>&player=<url>.
+		"capture_url":    "/live/capture?id=" + url.QueryEscape(id),
+		"capture_player": live.PlayerURLForChannel(id),
+		"browser_available": live.BrowserAvailable(),
 	}
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// handleLiveCapturePage serves the page that runs a player in the person's own
+// browser and posts the manifest it fetched back to the server
+// (/api/live/capture?id=<channel>&player=<url>).
+//
+// This exists because one class of player cannot be resolved server-side: the
+// embed gates itself on a check only a real browser passes. The person's browser
+// passes it by existing, so the page loads the player, watches the network, and
+// hands the signed URL back.
+func (h *Handler) handleLiveCapturePage(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	player := strings.TrimSpace(r.URL.Query().Get("player"))
+	if id == "" {
+		http.Error(w, "missing id parameter", http.StatusBadRequest)
+		return
+	}
+	// No player was named: use the one the channel defaults to.
+	if player == "" {
+		player = live.PlayerURLForChannel(id)
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	page := strings.NewReplacer(
+		"{{CHANNEL}}", html.EscapeString(id),
+		"{{PLAYER}}", html.EscapeString(player),
+	).Replace(liveCaptureHTML)
+	_, _ = io.WriteString(w, page)
+}
+
+// handleLiveCaptureSubmit stores a manifest captured by the page above.
+func (h *Handler) handleLiveCaptureSubmit(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var body struct {
+		Channel string `json:"channel"`
+		Player  string `json:"player"`
+		Stream  string `json:"stream"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSONError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	channel := strings.TrimSpace(body.Channel)
+	stream := strings.TrimSpace(body.Stream)
+	if channel == "" || stream == "" {
+		writeJSONError(w, "channel and stream are required", http.StatusBadRequest)
+		return
+	}
+	site, channelID, ok := live.SplitScrapedChannelID(channel)
+	if !ok {
+		writeJSONError(w, "not a scraped channel id: "+channel, http.StatusBadRequest)
+		return
+	}
+	entry := live.StoreCapturedStream(site, channelID, body.Player, stream, 2*time.Hour)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":     "ok",
+		"channel":    channel,
+		"expires_at": entry.ExpiresAt,
+		"stream":     entry.URL,
+	})
 }
 
 func (h *Handler) handleLiveExtraSources(w http.ResponseWriter, r *http.Request) {

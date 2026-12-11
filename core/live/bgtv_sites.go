@@ -471,6 +471,113 @@ func (p *bgSiteProfile) playerURLsForSlug(slug string) []string {
 	}
 }
 
+// bgPlayerDirs are the paths on a player page that hold the streamer
+// configuration. The embed is deliberately thin: it loads a directory that works
+// out the signed manifest itself, so a player that shows no .m3u8 anywhere still
+// has one reachable through these.
+var bgPlayerDirs = []string{"/stream/", "/config/", "/playlist/", "/link/", "/get/", "/api/stream/"}
+
+// bgAbsoluteURLRE finds any absolute http(s) URL, stream or not, so a player
+// page can be mined for the endpoints it calls.
+var bgAbsoluteURLRE = regexp.MustCompile(`["']?(https?://[^"'\s<>]+)["']?`)
+
+// playerEndpointsFromPage returns URLs on the page worth asking for a manifest:
+// the player pages it embeds, the directories it calls, and the links to its own
+// hosts it mentions. Everything is same-site/CDN only and de-duplicated.
+func (p *bgSiteProfile) playerEndpointsFromPage(body []byte, pageURL string) []string {
+	out := p.playersFromChannelPage(body, pageURL)
+	seen := make(map[string]bool, len(out))
+	for _, u := range out {
+		seen[u] = true
+	}
+	base, err := url.Parse(strings.TrimSpace(pageURL))
+	if err != nil || base.Host == "" {
+		return out
+	}
+	addRelative := func(raw string) {
+		abs := bgAbsURL(pageURL, raw)
+		if abs == "" || seen[abs] {
+			return
+		}
+		u, err := url.Parse(abs)
+		if err != nil || u.Host == "" || !bgHostMatches(p, u.Hostname()) {
+			return
+		}
+		seen[abs] = true
+		out = append(out, abs)
+	}
+	for _, dir := range bgPlayerDirs {
+		addRelative(dir)
+	}
+	// The player name the page was requested with (?my=) is the safest key.
+	my := strings.TrimSpace(base.Query().Get("my"))
+	if my == "" {
+		my = strings.TrimSpace(base.Query().Get("id"))
+	}
+	if my != "" {
+		for _, dir := range bgPlayerDirs {
+			addRelative(dir + url.QueryEscape(my))
+			addRelative(dir + url.QueryEscape(my) + ".m3u8")
+		}
+		addRelative("/m3u8/" + url.QueryEscape(my))
+	}
+	// Any absolute URL the page itself mentions on its own hosts.
+	for _, m := range bgAbsoluteURLRE.FindAllSubmatch(body, -1) {
+		raw := html.UnescapeString(strings.TrimSpace(string(m[1])))
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || !bgHostMatches(p, u.Hostname()) {
+			continue
+		}
+		// Same page, just references to itself.
+		if strings.EqualFold(u.Host, base.Host) && strings.TrimRight(u.Path, "/") == strings.TrimRight(base.Path, "/") {
+			continue
+		}
+		if seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		out = append(out, raw)
+	}
+	return out
+}
+
+// SplitScrapedChannelID splits a catalog id ("tv:bgtv_gledai_60-nova-tv") into
+// the site preset id and the site's own channel id. ok is false when the id does
+// not belong to a scraped site.
+func SplitScrapedChannelID(channelID string) (siteID, siteChannelID string, ok bool) {
+	id := strings.TrimSpace(channelID)
+	id = strings.TrimPrefix(id, "tv:")
+	for i := range bgSites {
+		prefix := bgSites[i].ID + "_"
+		if strings.HasPrefix(id, prefix) {
+			rest := strings.TrimPrefix(id, prefix)
+			if rest == "" {
+				return bgSites[i].ID, "", false
+			}
+			return bgSites[i].ID, rest, true
+		}
+	}
+	return "", "", false
+}
+
+// PlayerURLForChannel returns the player page to open for a channel, which is
+// what the capture page needs. "" when the channel is not one of ours.
+func PlayerURLForChannel(channelID string) string {
+	siteID, siteChannelID, ok := SplitScrapedChannelID(channelID)
+	if !ok {
+		return ""
+	}
+	profile := bgSiteByID(siteID)
+	if profile == nil {
+		return ""
+	}
+	players := profile.playerURLsForSlug(siteChannelID)
+	if len(players) == 0 {
+		return ""
+	}
+	return players[0]
+}
+
 // bgChannelIDForms returns the spellings a channel's id can legitimately take as
 // a player's ?my=/?id= value, lowercased: the slug as listed, the slug with its
 // hyphens removed (diema-sport is served as diemasport), and the numeric id when

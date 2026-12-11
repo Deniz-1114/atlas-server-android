@@ -384,8 +384,11 @@ func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
 		return out
 	}
 
+	out["browser"] = bgBrowserPath()
 	tried := make([]map[string]string, 0, 4)
-	for _, player := range profile.playerCandidatesFromPage(body, pageURL, slug) {
+	players := profile.playerCandidatesFromPage(body, pageURL, slug)
+	out["player_candidates"] = players
+	for _, player := range players {
 		entry := map[string]string{"player": player}
 		pbody, err := fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, profile.headersWithReferer(player, pageURL), player)
 		if err != nil {
@@ -405,6 +408,19 @@ func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
 		tried = append(tried, entry)
 	}
 	out["players"] = tried
+	out["endpoints"] = profile.playerEndpointsFromPage(body, pageURL)
+	for _, player := range players {
+		urls, err := bgPlayerBrowser(ctx, player)
+		if err != nil {
+			out["browser_error"] = err.Error()
+			break
+		}
+		if len(urls) > 0 {
+			out["browser_stream"] = urls[0]
+			out["result"] = "resolved by running the player in a browser"
+			return out
+		}
+	}
 	out["result"] = "no player produced a stream"
 	return out
 }
@@ -466,7 +482,8 @@ func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSi
 	// works.
 	own := bgChannelIDForms(slug)
 	var lastErr error
-	for _, player := range profile.playerCandidatesFromPage(pageBody, pageURL, slug) {
+	players := profile.playerCandidatesFromPage(pageBody, pageURL, slug)
+	for _, player := range players {
 		if m := bgPlayerSlugRE.FindStringSubmatch(player); m != nil {
 			if want := strings.ToLower(m[1]); !own[want] && !own[strings.ReplaceAll(want, "-", "")] {
 				continue
@@ -483,6 +500,25 @@ func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSi
 			lastErr = err
 		}
 	}
+	// 4. The player only exists in a browser: run it in headless Chrome and read
+	// the manifest out of the page's own network log. This is what a person
+	// watching the site does, and it is the mechanism that works when the embed
+	// builds its URL in JavaScript.
+	for _, player := range players {
+		if urls, err := bgPlayerBrowser(ctx, player); err == nil && len(urls) > 0 {
+			return urls[0], nil
+		} else if err != nil && errors.Is(err, errNoBrowser) {
+			break
+		} else if err != nil {
+			lastErr = err
+		}
+	}
+
+	// 5. A manifest a person captured in a real browser, pasted into the app.
+	if captured := lookupCapturedStream(profile.ID, slug); captured != "" {
+		return captured, nil
+	}
+
 	if lastErr == nil {
 		lastErr = fmt.Errorf("%s channel %q: channel page carries no stream and embeds no player", profile.ID, slug)
 	}

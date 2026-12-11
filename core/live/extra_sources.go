@@ -269,6 +269,9 @@ func SetDataDir(dir string) {
 	}
 	_ = os.MkdirAll(filepath.Join(clean, "m3u"), 0755)
 	_ = os.MkdirAll(filepath.Join(clean, "m3u_cache"), 0755)
+	// Captured player manifests survive a restart, so a channel that needed a
+	// person to capture it keeps playing until the URL expires.
+	SetCaptureStorePath(clean)
 
 	extraMu.Lock()
 	extraDir = clean

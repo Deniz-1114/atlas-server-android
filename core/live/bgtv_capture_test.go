@@ -1,0 +1,108 @@
+package live
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// A captured manifest is per channel, expires, and never outlives the URL's own
+// signature.
+func TestCapturedStreamLifecycle(t *testing.T) {
+	SetCaptureStorePath(t.TempDir())
+	const channel = "tv:bgtv_gledai_60-nova-tv"
+	site, id, ok := SplitScrapedChannelID(channel)
+	if !ok || site != gledaiTVScraperID || id != "60-nova-tv" {
+		t.Fatalf("SplitScrapedChannelID = (%q,%q,%v)", site, id, ok)
+	}
+	if got := lookupCapturedStream(site, id); got != "" {
+		t.Fatalf("nothing captured yet, got %q", got)
+	}
+
+	// A signed URL's own `e` wins over the default ttl.
+	expiry := time.Now().Add(30 * time.Minute).Unix()
+	stream := "https://cdn11.glebul.com/live/novatv/index.m3u8?e=" + itoa64(expiry) + "&hash=x"
+	entry := StoreCapturedStream(site, id, "https://cdn.gledaitv.live/embed.php?my=novatv", stream, 2*time.Hour)
+	if entry.ExpiresAt != expiry {
+		t.Errorf("expiry = %d, want the URL's %d", entry.ExpiresAt, expiry)
+	}
+	if got := lookupCapturedStream(site, id); got != stream {
+		t.Errorf("captured stream = %q", got)
+	}
+	// Another channel is not affected.
+	if got := lookupCapturedStream(site, "13-diema-sport"); got != "" {
+		t.Errorf("a capture leaked to another channel: %q", got)
+	}
+
+	// An expired capture is dropped, not served.
+	StoreCapturedStream(site, id, "", "https://x.y/z.m3u8?e=1", 2*time.Hour)
+	if got := lookupCapturedStream(site, id); got != "" {
+		t.Errorf("expired capture served: %q", got)
+	}
+}
+
+func itoa64(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	var b []byte
+	for v > 0 {
+		b = append([]byte{byte('0' + v%10)}, b...)
+		v /= 10
+	}
+	return string(b)
+}
+
+// The endpoint mining must stay on the site's own hosts and produce the
+// directories a thin player calls.
+func TestBGPlayerEndpointsStayOnSite(t *testing.T) {
+	p := bgSiteByID(gledaiTVScraperID)
+	page := []byte(`<iframe src="https://cdn.gledaitv.live/embed.php?my=novatv"></iframe>
+<script>fetch("https://cdn.gledaitv.live/stream/novatv"); track("https://evil.example/x")</script>`)
+	got := p.playerEndpointsFromPage(page, "https://cdn.gledaitv.live/embed.php?my=novatv")
+	if len(got) == 0 {
+		t.Fatal("no endpoints")
+	}
+	for _, u := range got {
+		if strings.Contains(u, "evil.example") {
+			t.Errorf("off-site URL mined: %q", u)
+		}
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"/stream/", "/config/"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing player directory %q in:\n%s", want, joined)
+		}
+	}
+}
+
+// Manifest ranking prefers a top-level https manifest over variants and segments.
+func TestBGRankManifestsPrefersTopLevel(t *testing.T) {
+	in := []string{
+		"https://cdn.example/live/hls/index.m3u8",
+		"https://cdn.example/live/v3.m3u8",
+		"https://cdn.example/live/seg-12.ts",
+	}
+	got := bgRankManifests(in)
+	if len(got) != 3 {
+		t.Fatalf("got %d, want 3 deduped", len(got))
+	}
+	// Both top-level manifests are https except the last, so the only ordering
+	// claim that matters is: no variant before a real manifest.
+	// A manifest served from a .../hls/ directory is still the stream; only a
+	// per-quality playlist or a segment is demoted.
+	if want := "https://cdn.example/live/hls/index.m3u8"; got[0] != want {
+		t.Errorf("first = %q, want the top-level manifest %q", got[0], want)
+	}
+	for i, u := range got {
+		if strings.Contains(u, "v3.m3u8") || strings.HasSuffix(u, ".ts") {
+			if i < len(got)-2 {
+				t.Errorf("a variant/segment outranked a manifest at %d: %v", i, got)
+			}
+		}
+	}
+	// The raw scan finds a manifest in a JS assignment too.
+	if got := bgManifestsIn([]byte(`x.file="https:\/\/cdn.example\/live\/a\/index.m3u8"`)); len(got) == 0 {
+		t.Error("escaped-slash manifest not found")
+	}
+}
