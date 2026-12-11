@@ -483,6 +483,10 @@ func pointNeterraAt(t *testing.T, base string) {
 	saved := neterraUpstream
 	neterraUpstream = base
 	neterraReferer = base + "/"
+	// The resolved-URL cache is process-wide and keyed by channel id, so a URL
+	// cached by one test would be served to the next one and hide a regression.
+	neterraClearStreamCache()
+	t.Cleanup(neterraClearStreamCache)
 	neterraAcc.mu.Lock()
 	neterraAcc.client = nil
 	neterraAcc.session = time.Time{}
