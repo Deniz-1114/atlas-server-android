@@ -123,7 +123,11 @@ internal fun StreamCaptureDialog(
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     settings.mediaPlaybackRequiresUserGesture = false
-                                    settings.userAgentString = userAgentString.replace("; wv", "")
+                                    // Present a plain browser UA: the CDN's gate reacts to
+                                    // the "; wv" WebView marker.
+                                    settings.userAgentString = settings.userAgentString
+                                        .replace("; wv", "")
+                                        .replace("Version/4.0 ", "")
                                     webViewClient = object : WebViewClient() {
                                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                             status = context.getString(R.string.capture_status_opening)
@@ -150,9 +154,10 @@ internal fun StreamCaptureDialog(
                     }
                 }
 
-                found?.let { url ->
+                val captured = found
+                if (captured != null) {
                     Text(
-                        text = url,
+                        text = captured,
                         color = colors.textSecondary,
                         fontSize = 10.sp,
                         maxLines = 2,
