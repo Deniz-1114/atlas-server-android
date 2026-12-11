@@ -125,18 +125,18 @@ var builtinPresets = []ExtraSource{
 		Enabled: true,
 	},
 	{
-		{
-			// Same CMS as seirsanduk (see bgtv_sites.go): ~82 BG channels whose
-			// signed HLS URLs are fetched from the player page at playback time.
-			// Running both gives every shared channel a second, independently
-			// signed stream, which is the real fix for one site's channel
-			// mapping being wrong: a mismatch on one still plays from the other.
-			ID:      gledaiTVScraperID,
-			Name:    "BG Live TV · GledaiTV",
-			Kind:    "scrape",
-			URL:     gledaiTVUpstream,
-			Enabled: true,
-		},
+		// Same CMS as seirsanduk (see bgtv_sites.go): ~82 BG channels whose
+		// signed HLS URLs are fetched from the player page at playback time.
+		// Running both gives every shared channel a second, independently
+		// signed stream, which is the real fix for one site's channel mapping
+		// being wrong: a mismatch on one still plays from the other.
+		ID:      gledaiTVScraperID,
+		Name:    "BG Live TV · GledaiTV",
+		Kind:    "scrape",
+		URL:     gledaiTVUpstream,
+		Enabled: true,
+	},
+	{
 		// iptv-org publishes the widest verified set of Bulgarian FTA streams
 		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
 		// Pairs well with the seirsanduk scraper above: matching channels merge,
