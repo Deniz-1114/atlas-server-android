@@ -384,6 +384,27 @@ func (h *ProxyHandler) HandleProxyMedia(w http.ResponseWriter, r *http.Request) 
 	h.serveRangeStream(w, r, targetURL, headers)
 }
 
+// ServeProxyMediaURL streams an arbitrary upstream URL through this server
+// with the given headers, honouring Range so the client can seek.
+//
+// It exists so callers (the music API, for one) can hand a resolved URL --
+// which usually needs a specific User-Agent and expires -- to a player
+// without exposing the upstream address.
+func (h *ProxyHandler) ServeProxyMediaURL(w http.ResponseWriter, r *http.Request, targetURL string, headers map[string]string) {
+	if targetURL == "" {
+		http.Error(w, "empty target", http.StatusBadRequest)
+		return
+	}
+	lower := strings.ToLower(targetURL)
+	if strings.Contains(lower, ".m3u8") {
+		if err := h.serveHLSManifest(w, r, targetURL, headers); err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		}
+		return
+	}
+	h.serveRangeStream(w, r, targetURL, headers)
+}
+
 func (h *ProxyHandler) resolveCached(ctx context.Context, prov providers.Provider, streamID string) (*providers.StreamResult, error) {
 	key := fmt.Sprintf("stream:%s:%s", prov.ID(), streamID)
 	if val, ok := h.cache.Get(key); ok {

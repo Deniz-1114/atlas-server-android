@@ -130,6 +130,8 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLibraryProvider(w, r)
 	case path == "/providers":
 		h.handleProviders(w, r)
+	case path == "/music/search" || path == "/music/resolve" || strings.HasPrefix(path, "/music/stream"):
+		h.HandleMusicAPI(w, r, path)
 	case path == "/status":
 		h.handleStatus(w, r)
 	case path == "/live/channels" && r.Method == http.MethodGet:
@@ -3007,9 +3009,9 @@ const material3HTML = `<!DOCTYPE html>
     }
 
     /* ================================================================
-       Atlas v1.2.0 — Bulgarian Live TV Revamp: seirsanduk scraper that
-       renews signed HLS links, iptv-org BG playlist, real BG channel logos,
-       BG guide matching fixes
+       Atlas v1.2.1 — Internet radio directory: the hardcoded station table is
+       replaced by the Radio Browser directory (country-configurable, 6h
+       on-disk cache, offline-safe) with worldwide search and import
        ================================================================ */
     :root {
       --atlas-topbar-bg: rgba(10, 16, 29, 0.82);
@@ -3976,7 +3978,7 @@ const material3HTML = `<!DOCTYPE html>
         <div class="m3-top-brand">
           <img src="/logo.png?v=atlas" class="m3-mobile-logo" alt="Atlas">
           <span class="m3-top-title">Atlas</span>
-          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.0</span>
+          <span class="atlas-ver-pill" id="atlasVersionBadge" style="display:none;">v1.2.1</span>
           <div class="m3-status-chip">
             <span class="m3-status-dot"></span>
             <span data-tr="Çevrimiçi" data-en="Online">Çevrimiçi</span>
@@ -4282,6 +4284,37 @@ const material3HTML = `<!DOCTYPE html>
 
         <!-- TAB 4: LOCAL MEDIA & INTERNET RADIO -->
         <section id="tab-media" class="m3-tab-pane">
+          <div class="m3-banner-card" style="margin-bottom:16px;">
+            <div class="m3-banner-header">
+              <div>
+                <div class="m3-banner-title">
+                  <svg class="atlas-ico atlas-ico-md" style="color:var(--atlas-accent,#f59879);" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                  <span data-tr="Müzik (reklamsız)" data-en="Music (ad-free)">Müzik (reklamsız)</span>
+                </div>
+                <div class="m3-banner-desc" data-tr="YouTube'dan şarkı arayın ve bu sunucu üzerinden ses olarak dinleyin." data-en="Search YouTube and play it as audio through this server.">
+                  YouTube'dan şarkı arayın ve bu sunucu üzerinden ses olarak dinleyin.
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <input id="musicQuery" type="search" class="m3-text-field-input" style="flex:1;min-width:200px;height:40px;padding:0 12px;"
+                     placeholder="Şarkı veya sanatçı ara…"
+                     onkeydown="if(event.key==='Enter'){event.preventDefault();musicSearch();}">
+              <button class="m3-pill-btn primary m3-ripple-container" onclick="musicSearch()" id="musicSearchBtn">
+                <span data-tr="Ara" data-en="Search">Ara</span>
+              </button>
+            </div>
+            <div id="musicStatus" style="margin-top:10px;font-size:12px;opacity:0.75;display:none;"></div>
+            <div id="musicResults" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;"></div>
+            <div id="musicPlayerBar" style="display:none;margin-top:14px;padding:12px;border-radius:12px;background:var(--md-sys-color-surface-container-high);align-items:center;gap:12px;">
+              <img id="musicArt" alt="" style="width:48px;height:48px;border-radius:8px;object-fit:cover;background:#222;">
+              <div style="min-width:0;flex:1;">
+                <div id="musicTitle" style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+                <div id="musicAuthor" style="font-size:11px;opacity:0.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+              </div>
+              <audio id="musicAudio" controls preload="none" style="max-width:320px;height:36px;"></audio>
+            </div>
+          </div>
           <div class="m3-banner-card">
             <div class="m3-banner-header">
               <div>
@@ -7602,6 +7635,112 @@ const material3HTML = `<!DOCTYPE html>
       var m = Math.floor(s / 60);
       var r = s % 60;
       return m + ':' + String(r).padStart(2, '0');
+    }
+
+    // ── Music: search YouTube, play it through this server ──
+    // The player talks only to /api/music/*, so the same endpoints serve the
+    // Android client and any external player that speaks HTTP.
+    var musicCurrentId = null;
+
+    function musicSetStatus(msg, isError) {
+      var el = document.getElementById('musicStatus');
+      if (!el) return;
+      if (!msg) { el.style.display = 'none'; el.textContent = ''; return; }
+      el.style.display = 'block';
+      el.textContent = msg;
+      el.style.color = isError ? '#ff8a80' : '';
+    }
+
+    function musicFmtDuration(sec) {
+      sec = Math.max(0, parseInt(sec || 0, 10));
+      var m = Math.floor(sec / 60), s = sec % 60;
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function musicEsc(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function musicSearch() {
+      var input = document.getElementById('musicQuery');
+      var q = (input && input.value || '').trim();
+      if (!q) { musicSetStatus(t('Bir şey yazın.', 'Type something to search.'), true); return; }
+      var btn = document.getElementById('musicSearchBtn');
+      if (btn) btn.disabled = true;
+      musicSetStatus(t('Aranıyor…', 'Searching…'));
+
+      fetch('/api/music/search?q=' + encodeURIComponent(q) + '&limit=12',
+            { headers: authHeaders() })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data || data.status !== 'ok') {
+            musicSetStatus((data && data.error) || t('Arama başarısız.', 'Search failed.'), true);
+            return;
+          }
+          musicRenderResults(data.results || []);
+          musicSetStatus(data.results && data.results.length ? '' : t('Sonuç bulunamadı.', 'No results.'), !data.results || !data.results.length);
+        })
+        .catch(function () { musicSetStatus(t('Ağ hatası.', 'Network error.'), true); })
+        .then(function () { if (btn) btn.disabled = false; });
+    }
+
+    function musicRenderResults(results) {
+      var box = document.getElementById('musicResults');
+      if (!box) return;
+      if (!results.length) { box.innerHTML = ''; return; }
+      box.innerHTML = results.map(function (r) {
+        var sub = [r.author, musicFmtDuration(r.duration_seconds)].filter(Boolean).join(' · ');
+        return '<div style="display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;background:var(--md-sys-color-surface-container-high);">' +
+          '<img src="' + musicEsc(r.thumbnail) + '" alt="" loading="lazy" style="width:44px;height:44px;border-radius:6px;object-fit:cover;background:#222;">' +
+          '<div style="min-width:0;flex:1;">' +
+            '<div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + musicEsc(r.title || '(başlıksız)') + '</div>' +
+            '<div style="font-size:11px;opacity:0.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + musicEsc(sub) + '</div>' +
+          '</div>' +
+          '<button class="m3-pill-btn primary m3-ripple-container" onclick="musicPlay(' + "'" + musicEsc(r.video_id) + "'" + ')">' +
+            '<span>' + t('Çal', 'Play') + '</span>' +
+          '</button>' +
+        '</div>';
+      }).join('');
+    }
+
+    function musicPlay(videoId) {
+      if (!videoId) return;
+      var audio = document.getElementById('musicAudio');
+      var bar = document.getElementById('musicPlayerBar');
+      musicSetStatus(t('Hazırlanıyor…', 'Preparing…'));
+      // The stream endpoint resolves on first byte, so point the element at it
+      // directly: no extra round trip and seeking works via Range.
+      var src = '/api/music/stream/' + encodeURIComponent(videoId);
+      audio.src = src;
+      audio.load();
+
+      fetch('/api/music/resolve?id=' + encodeURIComponent(videoId), { headers: authHeaders() })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (!data || data.status !== 'ok') {
+            musicSetStatus((data && data.error) || t('Bu şarkı çalınamadı.', 'Could not play this track.'), true);
+            return;
+          }
+          var track = data.track || {};
+          musicCurrentId = track.video_id || videoId;
+          if (bar) bar.style.display = 'flex';
+          var art = document.getElementById('musicArt');
+          if (art && track.thumbnail) art.src = track.thumbnail;
+          var ti = document.getElementById('musicTitle');
+          if (ti) ti.textContent = track.title || '';
+          var au = document.getElementById('musicAuthor');
+          if (au) au.textContent = [track.author, track.codec, (track.bitrate ? Math.round(track.bitrate / 1000) + ' kbps' : '')]
+            .filter(Boolean).join(' · ');
+          musicSetStatus('');
+          if (typeof setMiniPlayer === 'function') { /* radio mini-player stays independent */ }
+        })
+        .catch(function () { musicSetStatus(t('Ağ hatası.', 'Network error.'), true); });
+
+      audio.play().catch(function () {
+        musicSetStatus(t('Oynatma başlamadı — tekrar deneyin.', 'Playback did not start — try again.'), true);
+      });
     }
 
     // Backwards-compatible wrapper used by overview KPI cards
