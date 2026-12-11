@@ -134,7 +134,12 @@ var builtinPresets = []ExtraSource{
 		Name:    "BG Live TV · GledaiTV",
 		Kind:    "scrape",
 		URL:     gledaiTVUpstream,
-		Enabled: true,
+		// Off by default: the site's own player currently fails to load its
+		// manifest (hls:networkError_manifestLoadError), and its embed page
+		// answers with the homepage. The scraper is correct — there is simply
+		// no stream to resolve — so it is kept for when the site recovers
+		// rather than presented as a working source.
+		Enabled: false,
 	},
 	{
 		// iptv-org publishes the widest verified set of Bulgarian FTA streams
