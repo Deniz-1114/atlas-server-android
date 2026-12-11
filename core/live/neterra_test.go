@@ -709,8 +709,8 @@ func TestScrapeNeterraStreamNoLink(t *testing.T) {
 			_, _ = w.Write([]byte(`<a href="/live/100171" title="БНТ 1"></a>`))
 			return
 		}
-		// The play endpoint answers, but with nothing playable.
-		_, _ = w.Write([]byte(`{"link":"","error":"not entitled"}`))
+		// The play endpoint answers 200, but explains instead of linking.
+		_, _ = w.Write([]byte(`{"link":"","error":"channel is not included in this subscription"}`))
 	}))
 	defer srv.Close()
 	pointNeterraAt(t, srv.URL)
@@ -718,7 +718,12 @@ func TestScrapeNeterraStreamNoLink(t *testing.T) {
 	if _, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "pw"); err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	if _, err := refreshNeterraStream(t.Context(), nil, neterraUpstream+"/live/100171"); err == nil {
+	_, err := refreshNeterraStream(t.Context(), nil, neterraUpstream+"/live/100171")
+	if err == nil {
 		t.Fatal("expected an error when the play reply carries no link")
+	}
+	// The site's own explanation must survive into the error.
+	if !strings.Contains(err.Error(), "not included") {
+		t.Errorf("err = %v, want the site's reason", err)
 	}
 }

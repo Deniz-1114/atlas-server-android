@@ -598,7 +598,7 @@ func parseNeterraChannelList(body []byte, base string) []neterraChannel {
 			ID:   id,
 			Name: name,
 			Logo: logo,
-			URL:  strings.TrimRight(base, "/") + "/live/" + id,
+			URL:  neterraChannelPageURL(id),
 		})
 	}
 	return out
@@ -688,6 +688,17 @@ func neterraAbsURL(base, href string) string {
 		return ""
 	}
 	return bu.ResolveReference(ru).String()
+}
+
+// neterraChannelPageURL is the canonical channel page for an id. It is always
+// built from the upstream origin: a caller may pass a path-bearing base (the
+// list lives at /live), and appending /live/<id> to that produced /live/live/<id>.
+func neterraChannelPageURL(id string) string {
+	base := strings.TrimRight(neterraUpstream, "/")
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		base = u.Scheme + "://" + u.Host
+	}
+	return base + "/live/" + id
 }
 
 // neterraChannelIDFromURL extracts the numeric channel id from a /live/<id> page.
@@ -791,8 +802,9 @@ func scrapeNeterraStream(ctx context.Context, client *http.Client, pageURL strin
 
 	// Preferred: the JSON reply.
 	var payload struct {
-		Link string `json:"link"`
-		URL  struct {
+		Link  string `json:"link"`
+		Error string `json:"error"`
+		URL   struct {
 			Play string `json:"play"`
 		} `json:"url"`
 	}
@@ -801,6 +813,12 @@ func scrapeNeterraStream(ctx context.Context, client *http.Client, pageURL strin
 			if u, ok := normaliseBGTVStreamURL(raw); ok {
 				return u, nil
 			}
+		}
+		// The endpoint answers 200 with an explanation instead of a link when a
+		// channel is not included in the account, is geoblocked, or is offline.
+		// Reporting the site's own reason beats a generic "no link".
+		if msg := strings.TrimSpace(payload.Error); msg != "" {
+			return "", fmt.Errorf("neterra channel %s: %s", id, msg)
 		}
 	}
 
