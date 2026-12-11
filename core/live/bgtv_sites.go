@@ -40,8 +40,16 @@ type bgSiteProfile struct {
 	Host string
 	// CDNHost serves the player page, when it differs from Host.
 	CDNHost string
-	// PagePath builds the public channel page path for a slug.
-	PagePath func(slug string) string
+	// PagePath builds the public channel page path for a channel.
+	//
+	// The argument is the value stored in tvg-id, which is the channel id the
+	// site's own listing uses. Some CMSes put the numeric id in the path
+	// (/watch-tv/61/btv-online) and address the channel by that id alone: the
+	// slug is decoration and is ignored, so /watch-tv/61/nova-tv-online serves
+	// bTV. Those sites store "<id>-<slug>" and this builder turns it back into
+	// /watch-tv/<id>/<slug>(-online). Storing only the slug would silently serve
+	// the wrong channel.
+	PagePath func(id string) string
 	// PlayerPath builds the player page path for a slug.
 	//
 	// It may be nil. Some sites put several players on a channel and it depends
@@ -51,9 +59,15 @@ type bgSiteProfile struct {
 	PlayerPath func(slug string) string
 	// ListPath is the page that lists channels, used for discovery.
 	ListPath string
-	// AnchorRE matches a channel link on a listing page. Group 2 must be the
-	// slug, group 3 the inner HTML of the link (used for the name and logo).
+	// AnchorRE matches a channel link on a listing page. The inner HTML of the
+	// link (the name and logo) must be the last capture group. The channel id
+	// is taken from PrefixID plus the slug capture; see parseBGTVSiteList.
 	AnchorRE *regexp.Regexp
+	// PrefixID is set when the listing carries a numeric channel id next to the
+	// slug and the site addresses channels by that id. The stored id is then
+	// "<id>-<slug>", which PagePath turns back into /watch-tv/<id>/<slug>.
+	// The id capture must be the first group and the slug the second.
+	PrefixID bool
 }
 
 var bgSites = []bgSiteProfile{
@@ -78,26 +92,44 @@ var bgSites = []bgSiteProfile{
 		Host:    "https://www.gledaitv.live",
 		CDNHost: "https://cdn.gledaitv.live",
 		ListPath: "/",
-		// Public pages are /watch-tv/<numeric id>/<slug>-online. The id is not
-		// needed to resolve a stream, so the catalog stores the slug and the
-		// page is built with a path-only form that the site redirects to.
-		// The site links are /watch-tv/<id>/<slug>-online, and some are
-		// /watch-tv/<id>/<slug> with no suffix (/watch-tv/79/bulgaria-on-air).
-		// Both are stored as plain paths; see playerURL, which needs the idless
-		// form for the player.
-		PagePath: func(slug string) string {
-			return "/watch-tv/" + strings.Trim(slug, "/") + "-online"
+		// Public pages are /watch-tv/<numeric id>/<slug>-online and the site
+		// resolves a channel by the numeric id: /watch-tv/60/nova-tv-online and
+		// /watch-tv/61/nova-tv-online both serve whatever id 61 is (bTV). The
+		// slug in the path is decoration. So the catalog stores the id and the
+		// slug together, and this builder puts both back.
+		PagePath: func(id string) string {
+			id = strings.Trim(id, "/")
+			if num, slug, ok := strings.Cut(id, "-"); ok && isAllDigits(num) {
+				return "/watch-tv/" + num + "/" + slug + "-online"
+			}
+			// No id (older entries): the site redirects the id-less form and the
+			// slug is then authoritative.
+			return "/watch-tv/" + id + "-online"
 		},
 		// The channel page embeds the player, and which player it is varies by
 		// channel (some work on "Player 1", some on "Player 2"). A fixed
 		// /embed.php?my=<slug> guess is therefore wrong for a large part of the
 		// catalog, so the player URL is discovered per channel instead.
 		PlayerPath: nil,
+		// The stored id is "<numeric id>-<slug>"; the anchor captures both.
 		// The slug is not always followed by "-online": gledaitv also links
 		// /watch-tv/79/bulgaria-on-air with no suffix, so the marker is optional.
-		// The page builder appends "-online" itself, which that URL shape accepts.
-		AnchorRE: regexp.MustCompile(`(?is)<a\b[^>]*href=["'][^"']*?/watch-tv/\d+/([a-z0-9-]+?)(?:-online)?/?["'][^>]*>(.*?)</a>`),
+		AnchorRE: regexp.MustCompile(`(?is)<a\b[^>]*href=["'][^"']*?/watch-tv/(\d+)/([a-z0-9-]+?)(?:-online)?/?["'][^>]*>(.*?)</a>`),
+		PrefixID: true,
 	},
+}
+
+// isAllDigits reports whether s is a non-empty run of ASCII digits.
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // bgSiteByID returns the profile for a preset id.
@@ -156,13 +188,62 @@ func (p *bgSiteProfile) referer() string {
 	return strings.TrimRight(p.Host, "/") + "/"
 }
 
-// headers builds the request headers a site requires.
+// headers builds the request headers a site requires. The set is deliberately
+// browser-like: these portals sit behind bot filters that answer a bare request
+// with the homepage or with an "are you human" page instead of the channel.
 func (p *bgSiteProfile) headers() map[string]string {
 	return map[string]string{
-		"User-Agent": bgTVUserAgent,
-		"Referer":    p.referer(),
-		"Accept":     "*/*",
+		"User-Agent":                bgTVUserAgent,
+		"Referer":                   p.referer(),
+		"Accept":                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		"Accept-Language":           "bg-BG,bg;q=0.9,en-US;q=0.8,en;q=0.7",
+		"Upgrade-Insecure-Requests": "1",
+		"Sec-Fetch-Site":            "same-site",
+		"Sec-Fetch-Mode":            "navigate",
+		"Sec-Fetch-Dest":            "iframe",
 	}
+}
+
+// headersFor builds the request headers for one target on this site. A CDN host
+// rejects a request whose Referer is the site's own page, so the Referer follows
+// the host being fetched: a browser loads the player from the CDN, and the CDN's
+// own root is then what the stream is fetched with.
+func (p *bgSiteProfile) headersFor(target string) map[string]string {
+	return p.headersWithReferer(target, "")
+}
+
+// headersWithReferer is headersFor with an explicit Referer: the page that
+// embeds the target - the channel page for a player, the player for a stream.
+// That is what a browser sends and what the ad/bot filters look at.
+func (p *bgSiteProfile) headersWithReferer(target, referer string) map[string]string {
+	hdrs := p.headers()
+	u, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || u.Hostname() == "" {
+		if referer != "" {
+			hdrs["Referer"] = referer
+		}
+		return hdrs
+	}
+	host := strings.ToLower(u.Hostname())
+	siteHost := hostOf(p.Host)
+	if siteHost != "" && host != siteHost {
+		hdrs["Referer"] = "https://" + host + "/"
+		hdrs["Origin"] = "https://" + host
+		hdrs["Sec-Fetch-Site"] = "cross-site"
+	}
+	if referer != "" {
+		hdrs["Referer"] = referer
+	}
+	return hdrs
+}
+
+// hostOf returns the lowercased hostname of an absolute URL, or "".
+func hostOf(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // slugFromPageURL extracts the channel slug from a channel page or player URL
@@ -181,16 +262,27 @@ func (p *bgSiteProfile) slugFromPageURL(raw string) (string, bool) {
 			return v, true
 		}
 	}
-	// Public pages end in /<slug>-online.
+	// Public pages end in /<id>/<slug>-online, and the id is what the site
+	// resolves, so it is part of the channel id we key on. The -online suffix is
+	// optional (gledaitv links /watch-tv/79/bulgaria-on-air).
 	path := strings.TrimRight(u.Path, "/")
 	name := path[strings.LastIndex(path, "/")+1:]
-	if strings.HasSuffix(name, "-online") {
-		slug := strings.TrimSuffix(name, "-online")
-		if slug != "" {
-			return slug, true
+	if name == "" {
+		return "", false
+	}
+	slug := strings.TrimSuffix(name, "-online")
+	if slug == "" {
+		return "", false
+	}
+	if p.PrefixID {
+		if _, id, ok := strings.Cut(path, "/watch-tv/"); ok {
+			num, _, _ := strings.Cut(id, "/")
+			if isAllDigits(num) {
+				return num + "-" + slug, true
+			}
 		}
 	}
-	return "", false
+	return slug, true
 }
 
 // bgHostMatches reports whether host belongs to the profile.
@@ -260,12 +352,19 @@ const (
 
 // bgPlayerEmbedRE finds a player page a channel page embeds. Both a full URL and
 // a bare embed path have been seen across the shared CMS.
-var bgPlayerEmbedRE = regexp.MustCompile(`(?i)(?:src|href|file|url)\s*[=:]\s*["']([^"']*embed[^"']*)["']`)
+//
+// The embed and stream links are often injected from JavaScript as well, so the
+// quotes and the space around the separator are optional: a page that writes
+// `iframe.src="https://cdn.example/embed.php?my=x"` must be picked up too.
+var bgPlayerEmbedRE = regexp.MustCompile(`(?i)(?:src|href|file|url)\s*[=:]\s*["']?([^"'\s]*embed[^"'\s]*?)["'>\s]`)
 var bgPlayerEmbedRE2 = regexp.MustCompile(`(?i)["'](https?://[^"'\s]*/embed[^"'\s]*)["']`)
 
 // bgPlayerSlugRE extracts the channel a player URL was requested for (?my=<slug>
-// or ?id=<slug>), so a player link for another channel is never scraped.
+// or ?id=<slug>). Note the player slug is not always the page slug -- gledaitv
+// serves /watch-tv/13/diema-sport-online from embed.php?my=diemasport -- so this
+// is only used to keep a page's own players, never to identify a channel.
 var bgPlayerSlugRE = regexp.MustCompile(`(?i)[?&](?:my|id)=([a-z0-9_-]+)`)
+
 
 // isBGScrapeSource reports whether a preset id is a scraped BG site.
 func isBGScrapeSource(id string) bool {
@@ -318,6 +417,91 @@ func (p *bgSiteProfile) playersFromChannelPage(body []byte, pageURL string) []st
 		}
 	}
 	return out
+}
+
+// bgTVGuideSlugRE reads the player slug off a channel page. These pages print
+// "TV Guide - diemasport" and the player is embed.php?my=diemasport, so the guide
+// is a second, independent source of the player's own id when the page embeds no
+// player markup at all (it is frequently injected by script on click).
+var bgTVGuideSlugRE = regexp.MustCompile(`(?i)tv\s*-?\s*guide\s*[-–:]\s*([a-z0-9][a-z0-9_-]{1,60})`)
+
+// playerCandidatesFromPage returns every player page worth fetching for a
+// channel, in the order they should be tried: the players the page itself embeds
+// first, then the site's own player URLs built from the player slug the page
+// prints, then the same for the channel slug.
+func (p *bgSiteProfile) playerCandidatesFromPage(body []byte, pageURL, stored string) []string {
+	out := p.playersFromChannelPage(body, pageURL)
+	seen := make(map[string]bool, len(out)+4)
+	for _, u := range out {
+		seen[u] = true
+	}
+	_, pageSlug, _ := splitBGChannelID(stored)
+	slugs := make([]string, 0, 3)
+	if m := bgTVGuideSlugRE.FindSubmatch(body); m != nil {
+		slugs = append(slugs, strings.ToLower(string(m[1])))
+	}
+	slugs = append(slugs, strings.ToLower(pageSlug), strings.ReplaceAll(strings.ToLower(pageSlug), "-", ""))
+	for _, slug := range slugs {
+		if slug == "" {
+			continue
+		}
+		for _, u := range p.playerURLsForSlug(slug) {
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// playerURLsForSlug builds the player page URLs a site serves for one player
+// slug. The numbering starts at the bare form, which is "Player 1".
+func (p *bgSiteProfile) playerURLsForSlug(slug string) []string {
+	base := p.Host
+	if p.CDNHost != "" {
+		base = p.CDNHost
+	}
+	base = strings.TrimRight(base, "/")
+	escaped := url.QueryEscape(slug)
+	return []string{
+		base + "/embed.php?my=" + escaped,
+		base + "/embed2.php?my=" + escaped,
+	}
+}
+
+// bgChannelIDForms returns the spellings a channel's id can legitimately take as
+// a player's ?my=/?id= value, lowercased: the slug as listed, the slug with its
+// hyphens removed (diema-sport is served as diemasport), and the numeric id when
+// the stored id carries one.
+func bgChannelIDForms(stored string) map[string]bool {
+	out := make(map[string]bool, 6)
+	add := func(s string) {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			return
+		}
+		out[s] = true
+		out[strings.ReplaceAll(s, "-", "")] = true
+	}
+	add(stored)
+	if num, slug, ok := splitBGChannelID(stored); ok {
+		add(num)
+		add(slug)
+	}
+	return out
+}
+
+// splitBGChannelID splits a stored "<numeric id>-<slug>" channel id back into its
+// parts. ok is false when the id carries no numeric prefix.
+func splitBGChannelID(stored string) (num, slug string, ok bool) {
+	stored = strings.TrimSpace(stored)
+	n, rest, found := strings.Cut(stored, "-")
+	if !found || !isAllDigits(n) || rest == "" {
+		return "", stored, false
+	}
+	return n, rest, true
 }
 
 // bgAbsURL resolves href against page.

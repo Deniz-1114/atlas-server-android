@@ -587,9 +587,19 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 	}
 	m.mu.RUnlock()
 
-	_, candidates := m.collectCandidates(ctx, targetID)
+	ch, candidates := m.collectCandidates(ctx, targetID)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("live: no stream sources found for %q", targetID)
+		// Say why, not just that nothing came out: the channel is in the catalog
+		// but the upstream did not give us a stream, and that is a different
+		// failure from an unknown channel id.
+		if ch == nil {
+			return nil, fmt.Errorf("live: unknown channel %q", targetID)
+		}
+		detail := "no source for this channel resolved to a stream"
+		if ch.StreamURL != "" {
+			detail = "the channel's page gave no stream"
+		}
+		return nil, fmt.Errorf("live: no live stream found for %q (%s; upstream page: %s)", targetID, detail, ch.StreamURL)
 	}
 
 	// If a specific source preference was given, move matching candidates to the front

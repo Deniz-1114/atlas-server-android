@@ -138,6 +138,8 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveChannels(w, r)
 	case path == "/live/sources" && r.Method == http.MethodGet:
 		h.handleLiveSources(w, r)
+	case path == "/live/diagnose" && r.Method == http.MethodGet:
+		h.handleLiveDiagnose(w, r)
 	case path == "/live/epg" && r.Method == http.MethodGet:
 		h.handleLiveEPG(w, r)
 	case path == "/live/extra-sources" && r.Method == http.MethodGet:
@@ -734,6 +736,33 @@ func (h *Handler) handleLiveSources(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleLiveDiagnose reports what the server actually did when resolving one
+// channel (/live/diagnose?id=...). A 502 on /live/stream says a stream could not
+// be resolved; this says which page was fetched, which players were tried and
+// what each of them answered, which is the difference between "the site changed"
+// and "we asked the wrong page".
+func (h *Handler) handleLiveDiagnose(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		http.Error(w, `{"error":"missing id parameter"}`, http.StatusBadRequest)
+		return
+	}
+	ch, sources := h.getLiveManager().DiscoverChannelSources(r.Context(), id)
+	// The channel's catalog URL is what the scraper needs; the id on its own is
+	// not enough to know which page to fetch.
+	scraped := map[string]any{"scraped": false}
+	if ch != nil && ch.StreamURL != "" {
+		scraped = live.DiagnoseScrapedChannel(r.Context(), ch.StreamURL)
+	}
+	resp := map[string]any{
+		"status":  "ok",
+		"channel": ch,
+		"sources": sources,
+		"scraped": scraped,
+	}
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 func (h *Handler) handleLiveExtraSources(w http.ResponseWriter, r *http.Request) {
 	_ = live.GetChannels(r.Context())
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1223,6 +1252,18 @@ func (h *Handler) HandleLiveStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.proxy.ServeLiveStreamResult(w, r, res); err != nil {
+		// A scraped channel's signed URL can die before the server thinks it
+		// has: re-resolve it once and retry before reporting the failure. The
+		// headers are only written when a candidate actually fails, so nothing
+		// has reached the client yet.
+		if fresh, ok := live.RefreshScrapedChannelStream(r.Context(), res.Primary.URL); ok && fresh != nil && fresh.URL != "" {
+			retry := &providers.StreamResult{Primary: *fresh, Alternates: res.Alternates}
+			if retryErr := h.proxy.ServeLiveStreamResult(w, r, retry); retryErr == nil {
+				return
+			} else {
+				err = retryErr
+			}
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
 }

@@ -18,6 +18,16 @@ func TestBGAnchorGroupArity(t *testing.T) {
 		if len(m) != 1 {
 			t.Fatalf("%s: pattern did not match its own sample", id)
 		}
+		// Each profile captures (first, slug, inner): parseBGTVSiteList reads the
+		// slug from group 2 and the link HTML from group 3 when there are 4
+		// groups. A profile that keeps the site's numeric channel id uses group
+		// 1 for it.
+		if got := len(m[0]) - 1; got != 3 {
+			t.Fatalf("%s: %d capture groups, want 3", id, got)
+		}
+		if p.PrefixID && !isAllDigits(m[0][1]) {
+			t.Fatalf("%s: first group should be the numeric channel id, got %q", id, m[0][1])
+		}
 		t.Logf("%s: %d groups: %v", id, len(m[0])-1, m[0][1:])
 	}
 }

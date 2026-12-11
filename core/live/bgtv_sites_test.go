@@ -52,8 +52,15 @@ func TestBGProfileURLs(t *testing.T) {
 	if gle == nil {
 		t.Fatal("gledaitv profile missing")
 	}
-	if got := gle.pageURL("nova-tv"); got != "https://www.gledaitv.live/watch-tv/nova-tv-online" {
+	// The site resolves a channel by the numeric id in the path, so the id is
+	// stored with the slug and put back here. Without it the site answers with a
+	// different channel (/watch-tv/61/nova-tv-online serves bTV).
+	if got := gle.pageURL("60-nova-tv"); got != "https://www.gledaitv.live/watch-tv/60/nova-tv-online" {
 		t.Fatalf("gledaitv page url: %s", got)
+	}
+	// An entry stored before the id was kept still builds a usable page.
+	if got := gle.pageURL("nova-tv"); got != "https://www.gledaitv.live/watch-tv/nova-tv-online" {
+		t.Fatalf("gledaitv id-less page url: %s", got)
 	}
 	// gledaitv has no fixed player: which player a channel uses varies, so the
 	// player URL is read from the channel page rather than guessed.
@@ -76,9 +83,11 @@ func TestBGSlugExtraction(t *testing.T) {
 		{"seirsanduk page", seir, "https://www.seirsanduk.online/btv-online", "btv", true},
 		{"seirsanduk player", seir, "https://www.seirsanduk.online/?id=btv", "btv", true},
 		{"seirsanduk trailing slash", seir, "https://www.seirsanduk.online/diema-sport-online/", "diema-sport", true},
-		{"gledaitv page", gle, "https://www.gledaitv.live/watch-tv/61/btv-online", "btv", true},
+		// The numeric id is part of the channel id: the site resolves the id.
+		{"gledaitv page", gle, "https://www.gledaitv.live/watch-tv/61/btv-online", "61-btv", true},
+		{"gledaitv page no suffix", gle, "https://www.gledaitv.live/watch-tv/79/bulgaria-on-air", "79-bulgaria-on-air", true},
 		{"gledaitv player", gle, "https://cdn.gledaitv.live/embed.php?my=btv", "btv", true},
-		{"gledaitv hyphenated", gle, "https://www.gledaitv.live/watch-tv/9/max-sport-bg-1-online", "max-sport-bg-1", true},
+		{"gledaitv hyphenated", gle, "https://www.gledaitv.live/watch-tv/9/max-sport-bg-1-online", "9-max-sport-bg-1", true},
 		{"wrong host", seir, "https://example.com/btv-online", "", false},
 		{"not a channel", gle, "https://www.gledaitv.live/", "", false},
 		{"garbage", seir, "not a url", "", false},
@@ -130,8 +139,8 @@ func TestBGListParsingGledaiTV(t *testing.T) {
 	if strings.Count(got, "#EXTINF") != 2 {
 		t.Fatalf("expected 2 entries (duplicate dropped), got:\n%s", got)
 	}
-	if !strings.Contains(got, "tvg-id=\"bgtv_gledai_btv\"") {
-		t.Fatalf("ids must be site-prefixed and stable:\n%s", got)
+	if !strings.Contains(got, "tvg-id=\"bgtv_gledai_61-btv\"") {
+		t.Fatalf("ids must be site-prefixed, carry the site's channel id and stay stable:\n%s", got)
 	}
 	if !strings.Contains(got, "tvg-name=\"bTV\"") {
 		t.Fatalf("name not extracted:\n%s", got)
@@ -140,8 +149,8 @@ func TestBGListParsingGledaiTV(t *testing.T) {
 		t.Fatalf("second name not extracted:\n%s", got)
 	}
 	// The stored URL must be the channel page, never a stream.
-	if !strings.Contains(got, "https://www.gledaitv.live/watch-tv/nova-tv-online") {
-		t.Fatalf("catalog should store the channel page:\n%s", got)
+	if !strings.Contains(got, "https://www.gledaitv.live/watch-tv/60/nova-tv-online") {
+		t.Fatalf("catalog should store the channel page, id included:\n%s", got)
 	}
 	if strings.Contains(got, ".m3u8") {
 		t.Fatalf("no stream URL may be hardcoded in the catalog:\n%s", got)
@@ -241,10 +250,14 @@ func TestGledaiTVAnchorHandlesMissingOnlineSuffix(t *testing.T) {
 	if len(matches) != 3 {
 		t.Fatalf("matched %d anchors, want 3: %q", len(matches), matches)
 	}
+	wantID := []string{"60", "79", "61"}
 	want := []string{"nova-tv", "bulgaria-on-air", "btv"}
 	for i, w := range want {
-		if got := string(matches[i][1]); got != w {
+		if got := string(matches[i][2]); got != w {
 			t.Errorf("anchor %d slug = %q, want %q", i, got, w)
+		}
+		if got := string(matches[i][1]); got != wantID[i] {
+			t.Errorf("anchor %d id = %q, want %q", i, got, wantID[i])
 		}
 	}
 }
@@ -260,20 +273,110 @@ func TestGledaiTVPlayersFromChannelPage(t *testing.T) {
 <iframe src="https://cdn.gledaitv.live/embed.php?my=nova-tv"></iframe>
 <script>
   var player2 = { file: "https://cdn.gledaitv.live/embed2.php?my=nova-tv&type=html" };
+  iframe.src = "https://cdn.gledaitv.live/embed3.php?my=nova-tv";
 </script>
 <iframe src="https://evil.example/embed.php?my=nova-tv"></iframe>
 `)
 	got := p.playersFromChannelPage(page, "https://www.gledaitv.live/watch-tv/60/nova-tv-online")
-	if len(got) != 2 {
-		t.Fatalf("got %d players, want 2: %q", len(got), got)
+	if len(got) != 3 {
+		t.Fatalf("got %d players, want 3: %q", len(got), got)
 	}
 	for _, u := range got {
 		if !strings.Contains(u, "cdn.gledaitv.live") {
 			t.Errorf("player %q is not on the site's CDN", u)
 		}
 	}
-	if !strings.Contains(got[0], "embed.php") || !strings.Contains(got[1], "embed2.php") {
+	// Page order decides which player is tried first.
+	if !strings.Contains(got[0], "embed.php") || !strings.Contains(got[1], "embed2.php") || !strings.Contains(got[2], "embed3.php") {
 		t.Errorf("players are not in page order: %q", got)
+	}
+}
+
+// The player slug is not the page slug on this site: /watch-tv/13/diema-sport-online
+// is served by embed.php?my=diemasport. A player must not be judged by the page
+// slug alone or the working player gets thrown away.
+func TestBGChannelIDFormsAcceptPlayerSlugVariant(t *testing.T) {
+	own := bgChannelIDForms("13-diema-sport")
+	for _, want := range []string{"diema-sport", "diemasport", "13-diema-sport", "13"} {
+		if !own[want] {
+			t.Errorf("id form %q not accepted for 13-diema-sport (have %v)", want, own)
+		}
+	}
+	if own["dtv"] || own["btv"] {
+		t.Errorf("another channel's player slug must not be accepted")
+	}
+	// A player that does name another channel is still skipped.
+	other := bgPlayerSlugRE.FindStringSubmatch("https://cdn.gledaitv.live/embed.php?my=btv")
+	if other == nil || bgChannelIDForms("13-diema-sport")[strings.ToLower(other[1])] {
+		t.Fatal("a player for btv must not be accepted for diema-sport")
+	}
+}
+
+// Every listed channel must round-trip: the id stored in tvg-id, turned back
+// into a page URL, must be the same channel's page.
+func TestBGListingRoundTripsToPageURL(t *testing.T) {
+	listing := []byte(`
+<a href="https://www.gledaitv.live/watch-tv/60/nova-tv-online"><strong>Nova Tv</strong></a>
+<a href="https://www.gledaitv.live/watch-tv/13/diema-sport-online"><strong>Diema Sport</strong></a>
+<a href="https://www.gledaitv.live/watch-tv/79/bulgaria-on-air"><strong>Bulgaria ON AIR</strong></a>
+<a href="https://www.gledaitv.live/watch-tv/9/max-sport-bg-1-online"><strong>Max Sport 1</strong></a>`)
+	p := bgSiteByID(gledaiTVScraperID)
+	m3u := parseBGTVSiteList(listing, p)
+	ids := make([]string, 0, 4)
+	for _, m := range regexp.MustCompile(`tvg-id="` + p.ID + `_([^"]+)"`).FindAllStringSubmatch(m3u, -1) {
+		ids = append(ids, m[1])
+	}
+	if len(ids) != 4 {
+		t.Fatalf("expected 4 channel ids, got %v from:\n%s", ids, m3u)
+	}
+	want := map[string]string{
+		"60-nova-tv":         "https://www.gledaitv.live/watch-tv/60/nova-tv-online",
+		"13-diema-sport":     "https://www.gledaitv.live/watch-tv/13/diema-sport-online",
+		"79-bulgaria-on-air": "https://www.gledaitv.live/watch-tv/79/bulgaria-on-air-online",
+		"9-max-sport-bg-1":   "https://www.gledaitv.live/watch-tv/9/max-sport-bg-1-online",
+	}
+	for _, id := range ids {
+		if got := p.pageURL(id); got != want[id] {
+			t.Errorf("%s -> %s, want %s", id, got, want[id])
+		}
+		if got, ok := p.slugFromPageURL(want[id]); !ok || got != id {
+			t.Errorf("%s did not survive the reverse mapping: (%q,%v)", id, got, ok)
+		}
+	}
+}
+
+// The channel page prints the player's own slug ("TV Guide - diemasport") and
+// frequently embeds no player markup at all, so the player URLs must still be
+// derivable from the page.
+func TestBGPlayerCandidatesFromPrintedGuideSlug(t *testing.T) {
+	p := bgSiteByID(gledaiTVScraperID)
+	page := []byte(`<h3>Програма</h3><div>TV Guide - diemasport</div>`)
+	got := p.playerCandidatesFromPage(page, "https://www.gledaitv.live/watch-tv/13/diema-sport-online", "13-diema-sport")
+	if len(got) < 1 {
+		t.Fatalf("no player candidates: %q", got)
+	}
+	// The printed slug wins over the page slug, since that is the player's id.
+	if !strings.Contains(got[0], "my=diemasport") {
+		t.Errorf("first candidate should use the printed player slug: %q", got)
+	}
+	for _, u := range got {
+		if !strings.Contains(u, "cdn.gledaitv.live/embed") {
+			t.Errorf("candidate %q is not a player page on the CDN", u)
+		}
+	}
+	// A page that embeds its player keeps that one first.
+	withEmbed := []byte(`<iframe src="https://cdn.gledaitv.live/embed.php?my=nova-tv"></iframe><div>TV Guide - novatv</div>`)
+	got = p.playerCandidatesFromPage(withEmbed, "https://www.gledaitv.live/watch-tv/60/nova-tv-online", "60-nova-tv")
+	if len(got) == 0 || !strings.Contains(got[0], "my=nova-tv") || !strings.Contains(got[0], "embed.php?") {
+		t.Errorf("embedded player should be tried first: %q", got)
+	}
+	// No duplicate candidates.
+	seen := map[string]bool{}
+	for _, u := range got {
+		if seen[u] {
+			t.Errorf("duplicate candidate %q", u)
+		}
+		seen[u] = true
 	}
 }
 

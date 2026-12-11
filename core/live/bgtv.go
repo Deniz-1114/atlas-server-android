@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"anthology-dav/providers"
 )
 
 // Bulgarian live TV from seirsanduk.online.
@@ -56,8 +58,15 @@ var (
 	bgTVAnchorRE = regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/([a-z0-9-]+)-online/?)[\"'][^>]*>(.*?)</a>`)
 	bgTVImgRE    = regexp.MustCompile(`(?is)<img\b[^>]*src=["']([^"']+)["']`)
 	bgTVTagRE    = regexp.MustCompile(`(?is)<[^>]+>`)
-	bgTVFileRE   = regexp.MustCompile(`(?is)file\s*:\s*["']([^"']+\.m3u8[^"']*)["']`)
-	bgTVM3URE    = regexp.MustCompile(`(?i)["'](https?:\\?/\\?/[^"'\s<>]+\.m3u8[^"'\s<>]*)["']`)
+	// The player configuration a player page writes, e.g. file:"https://…"].
+	// The quotes are optional and the colon may be followed by no space,
+	// because the same field is written as file:"x" and file: "x" and file:x.
+	bgTVFileRE = regexp.MustCompile(`(?i)\b(?:file|src|source|url)\s*[:=]\s*["']?([^"'\s<>]+\.m3u8[^"'\s<>]*)`)
+	// Any absolute .m3u8 on the page. The quotes are optional because players
+	// assign the manifest to an object field as often as they put it in an
+	// attribute: iframe.src="https://…/index.m3u8" and url:https://… both occur,
+	// and the escaped-slash form (https:\/\/…) appears inside scripts.
+	bgTVM3URE = regexp.MustCompile(`(?i)["']?(https?:\\?/\\?/[^"'\s<>]+\\.m3u8[^"'\s<>]*)["']?`)
 
 	errNotBGTVPage = errors.New("not a supported seirsanduk channel page")
 )
@@ -129,11 +138,18 @@ func parseBGTVSiteList(body []byte, profile *bgSiteProfile) string {
 	out.WriteString("#EXTM3U\n")
 	seen := make(map[string]bool)
 	for _, match := range profile.AnchorRE.FindAllSubmatch(body, -1) {
-		slug := ""
-		inner := ""
-		// The seirsanduk pattern captures the slug in group 2 and the HTML in 3;
-		// the gledaitv one captures the slug in 1 and the HTML in 2.
-		if len(match) >= 4 {
+		// A profile either captures (href, inner) or (id, slug, inner).
+		var slug, channelID, inner string
+		if profile.PrefixID && len(match) >= 4 {
+			channelID = strings.TrimSpace(string(match[1]))
+			slug = strings.TrimSpace(string(match[2]))
+			inner = string(match[3])
+			if channelID != "" && slug != "" {
+				// The numeric id is what the site actually resolves; keep both.
+				slug = channelID + "-" + slug
+			}
+		} else if len(match) >= 4 {
+			// The seirsanduk pattern captures the slug in group 2 and the HTML in 3.
 			slug = strings.TrimSpace(string(match[2]))
 			inner = string(match[3])
 		} else if len(match) >= 3 {
@@ -245,6 +261,17 @@ func isBGTVPage(raw string) bool {
 
 // refreshBGTVStream resolves a channel page to a currently valid signed HLS URL.
 func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string) (string, error) {
+	return resolveBGTVStream(ctx, client, pageURL, false)
+}
+
+// refreshBGTVStreamForced re-resolves without trusting the cache, which is what
+// a playback failure needs: the cached URL was still inside its nominal life but
+// the CDN had already dropped it.
+func refreshBGTVStreamForced(ctx context.Context, client *http.Client, pageURL string) (string, error) {
+	return resolveBGTVStream(ctx, client, pageURL, true)
+}
+
+func resolveBGTVStream(ctx context.Context, client *http.Client, pageURL string, force bool) (string, error) {
 	profile := bgSiteForURL(pageURL)
 	if profile == nil {
 		return "", errNotBGTVPage
@@ -253,22 +280,25 @@ func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string)
 	if !ok {
 		return "", errNotBGTVPage
 	}
-	// Cache per site: the same slug on two sites is two different streams.
+	// Cache per site: the same channel id on two sites is two different streams.
 	cacheKey := profile.ID + ":" + slug
 
 	now := time.Now()
-	if entry, ok := bgTVStreamGet(cacheKey); ok {
-		if now.Before(entry.renewsAt) {
-			return entry.url, nil
-		}
-		if now.Sub(entry.attemptedAt) < bgTVScrapeCooldown && entry.url != "" && now.Before(entry.expiresAt) {
-			return entry.url, nil
+	if !force {
+		if entry, ok := bgTVStreamGet(cacheKey); ok {
+			if now.Before(entry.renewsAt) {
+				return entry.url, nil
+			}
+			if now.Sub(entry.attemptedAt) < bgTVScrapeCooldown && entry.url != "" && now.Before(entry.expiresAt) {
+				return entry.url, nil
+			}
 		}
 	}
 
 	streamURL, err := scrapeBGTVStreamFor(ctx, client, profile, slug)
 	if err != nil {
-		if entry, ok := bgTVStreamGet(cacheKey); ok && entry.url != "" && now.Sub(entry.fetchedAt) < bgTVStreamStaleTTL {
+		// A forced re-resolve must not fall back to the URL that just failed.
+		if entry, ok := bgTVStreamGet(cacheKey); !force && ok && entry.url != "" && now.Sub(entry.fetchedAt) < bgTVStreamStaleTTL {
 			log.Printf("[LIVE] %s %s: %v; reusing last good stream URL", profile.ID, slug, err)
 			bgTVStreamTouch(cacheKey, now)
 			return entry.url, nil
@@ -287,6 +317,98 @@ func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string)
 	return streamURL, nil
 }
 
+// RefreshScrapedChannelStream re-resolves a catalog URL that points at one of
+// our scraped channel pages, ignoring any cached signed URL, and reports the new
+// stream source. It returns nil,false for a URL that is not one of ours, so a
+// caller can use it as a "was this our channel?" test.
+//
+// A signed URL can die before its own expiry says it should (the CDN drops a
+// session, a channel moves behind another player). Without this a playback
+// failure is sticky for the lifetime of the cached entry.
+func RefreshScrapedChannelStream(ctx context.Context, rawURL string) (*providers.StreamSource, bool) {
+	if !isBGPage(rawURL) {
+		return nil, false
+	}
+	profile := bgSiteForURL(rawURL)
+	if profile == nil {
+		return nil, false
+	}
+	fresh, err := refreshBGTVStreamForced(ctx, &http.Client{Timeout: bgTVFetchTimeout}, rawURL)
+	if err != nil {
+		log.Printf("[LIVE] %s re-resolve after playback failure failed: %v", profile.ID, err)
+		return nil, true
+	}
+	return &providers.StreamSource{
+		Name:    "Resmi Akış",
+		URL:     fresh,
+		IsHLS:   strings.Contains(strings.ToLower(fresh), ".m3u8"),
+		Headers: profile.headersFor(fresh),
+	}, true
+}
+
+// DiagnoseScrapedChannel reports, step by step, what resolving a catalog URL
+// does: the page fetched, whether the page itself carried the stream, which
+// players were tried and what each answered. It is the server's own account of a
+// 502, so a channel that fails can be told apart from a channel that changed.
+func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
+	out := map[string]any{"scraped": false}
+	profile := bgSiteForURL(rawURL)
+	if profile == nil {
+		return out
+	}
+	slug, ok := profile.slugFromPageURL(rawURL)
+	if !ok {
+		return out
+	}
+	out["scraped"] = true
+	out["site"] = profile.ID
+	out["channel_id"] = slug
+	if profile.PrefixID {
+		if num, _, ok := splitBGChannelID(slug); !ok || num == "" {
+			out["page_error"] = "the stored channel id carries no site id; the channel list needs a reload"
+			return out
+		}
+	}
+
+	pageURL := profile.pageURL(slug)
+	out["page"] = pageURL
+	body, err := fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, profile.headersFor(pageURL), pageURL)
+	if err != nil {
+		out["page_error"] = err.Error()
+		return out
+	}
+	out["page_bytes"] = len(body)
+	if u, err := firstBGTVStreamInPage(body, pageURL); err == nil {
+		out["stream_from_page"] = u
+		out["result"] = "the channel page carries the stream"
+		return out
+	}
+
+	tried := make([]map[string]string, 0, 4)
+	for _, player := range profile.playerCandidatesFromPage(body, pageURL, slug) {
+		entry := map[string]string{"player": player}
+		pbody, err := fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, profile.headersWithReferer(player, pageURL), player)
+		if err != nil {
+			entry["error"] = err.Error()
+			tried = append(tried, entry)
+			continue
+		}
+		if u, err := firstBGTVStreamInPage(pbody, player); err == nil {
+			entry["stream"] = u
+			tried = append(tried, entry)
+			out["players"] = tried
+			out["result"] = "resolved from a player"
+			return out
+		}
+		entry["error"] = "no HLS URL in the player page"
+		entry["player_bytes"] = strconv.Itoa(len(pbody))
+		tried = append(tried, entry)
+	}
+	out["players"] = tried
+	out["result"] = "no player produced a stream"
+	return out
+}
+
 // scrapeBGTVStream keeps the seirsanduk entry point for callers that still
 // pass a bare slug.
 func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (string, error) {
@@ -296,93 +418,157 @@ func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (st
 	return "", errNotBGTVPage
 }
 
-// scrapeBGTVStreamFor reads a site's player page and pulls the jwplayer file:
-// URL out of it. The player page is the only place the signed HLS URL lives.
+// scrapeBGTVStreamFor reads a site's player page and pulls the stream URL out of
+// it. On most of these sites the channel page itself carries the stream: the
+// page writes the player configuration inline, so fetching the channel page and
+// scraping it is enough. When it does not, the players the page embeds are tried
+// one by one.
 func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSiteProfile, slug string) (string, error) {
-	// A site with a fixed PlayerPath resolves straight to the player.
+	// 1. A site with a fixed PlayerPath resolves straight to the player.
 	if target := profile.playerURL(slug); target != "" {
-		body, err := fetchBGTVSite(ctx, client, profile, target)
+		body, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(target), target)
 		if err != nil {
 			return "", err
 		}
-		u, err := firstBGTVStreamIn(body)
+		u, err := firstBGTVStreamInPage(body, target)
 		if err != nil {
 			return "", fmt.Errorf("%s channel %q: %w", profile.ID, slug, err)
 		}
 		return u, nil
 	}
 
-	// Otherwise the channel page says which players exist for this channel, and
-	// which one works varies per channel: gledaitv serves some channels on
-	// "Player 1" and others only on "Player 2". Try each in page order and keep
-	// the first that yields a URL.
+	// 2. The channel page. Which player carries a channel varies per channel on
+	// these sites (gledaitv serves some on "Player 1" and some only on
+	// "Player 2"), so the page is the authority on both the stream and the
+	// players, and the players are tried in the order the page lists them.
+	if profile.PrefixID {
+		// The site addresses a channel by the numeric id in the page path, so an
+		// entry that only carries a slug cannot be resolved to a page without
+		// risking another channel. Fail loudly instead: the catalog regenerates
+		// the ids on the next reload.
+		if num, _, ok := splitBGChannelID(slug); !ok || num == "" {
+			return "", fmt.Errorf("%s channel %q: no site channel id (reload the channel list)", profile.ID, slug)
+		}
+	}
 	pageURL := profile.pageURL(slug)
-	pageBody, err := fetchBGTVSite(ctx, client, profile, pageURL)
+	pageBody, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(pageURL), pageURL)
 	if err != nil {
 		return "", err
 	}
-	players := profile.playersFromChannelPage(pageBody, pageURL)
+	if u, err := firstBGTVStreamInPage(pageBody, pageURL); err == nil {
+		return u, nil
+	}
 
+	// 3. Fall back to the players the page embeds, in page order. A player is
+	// skipped only when it names a channel that is recognisably not this one:
+	// the player slug is not the page slug (diema-sport is served as
+	// ?my=diemasport), so a strict comparison would throw away the player that
+	// works.
+	own := bgChannelIDForms(slug)
 	var lastErr error
-	for _, player := range players {
-		// Never resolve a player that belongs to a different channel.
-		if m := bgPlayerSlugRE.FindStringSubmatch(player); m != nil && !strings.EqualFold(m[1], slug) {
-			continue
+	for _, player := range profile.playerCandidatesFromPage(pageBody, pageURL, slug) {
+		if m := bgPlayerSlugRE.FindStringSubmatch(player); m != nil {
+			if want := strings.ToLower(m[1]); !own[want] && !own[strings.ReplaceAll(want, "-", "")] {
+				continue
+			}
 		}
-		body, err := fetchBGTVSite(ctx, client, profile, player)
+		body, err := fetchBGTVWithHeaders(ctx, client, profile.headersWithReferer(player, pageURL), player)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if u, err := firstBGTVStreamIn(body); err == nil {
+		if u, err := firstBGTVStreamInPage(body, player); err == nil {
 			return u, nil
 		} else {
 			lastErr = err
 		}
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("%s channel %q: channel page embeds no player", profile.ID, slug)
+		lastErr = fmt.Errorf("%s channel %q: channel page carries no stream and embeds no player", profile.ID, slug)
 	}
 	return "", lastErr
 }
 
-// firstBGTVStreamIn extracts the first usable HLS URL from a player page,
-// preferring https.
+// firstBGTVStreamIn extracts the first usable HLS URL from a player page or a
+// channel page, preferring https.
+//
+// A player page usually names the stream once, and a channel page names it in
+// the player configuration, so the first match is the channel's own. HLS
+// variants are skipped when a different URL is also present: the variant is a
+// sub-playlist of the same stream, and answering with the parent is what makes
+// the CDN's own expiry handling apply.
 func firstBGTVStreamIn(body []byte) (string, error) {
-	// Prefer the explicit player assignment, then any quoted .m3u8 in the page.
-	candidates := make([]string, 0, 4)
+	return firstBGTVStreamInPage(body, "")
+}
+
+// firstBGTVStreamInPage is firstBGTVStreamIn for a page fetched from pageURL, so
+// a stream link written as a relative path can be resolved.
+func firstBGTVStreamInPage(body []byte, pageURL string) (string, error) {
+	var candidates []string
+	seen := make(map[string]bool)
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || seen[raw] {
+			return
+		}
+		seen[raw] = true
+		candidates = append(candidates, raw)
+	}
 	for _, m := range bgTVFileRE.FindAllSubmatch(body, -1) {
-		candidates = append(candidates, string(m[1]))
+		add(string(m[1]))
 	}
 	for _, m := range bgTVM3URE.FindAllSubmatch(body, -1) {
-		candidates = append(candidates, string(m[1]))
+		add(string(m[1]))
 	}
-	var first string
+
+	var first, firstVariant string
 	for _, raw := range candidates {
-		candidate, ok := normaliseBGTVStreamURL(raw)
-		if !ok {
+		candidate, _ := normaliseBGTVStreamURL(raw)
+		if !strings.HasPrefix(candidate, "http://") && !strings.HasPrefix(candidate, "https://") {
+			// A player sometimes writes the manifest as a path on its own host.
+			if candidate == "" || pageURL == "" || !strings.HasPrefix(candidate, "/") {
+				continue
+			}
+			if candidate = bgAbsURL(pageURL, candidate); candidate == "" {
+				continue
+			}
+		}
+		https := strings.HasPrefix(candidate, "https://")
+		if u, err := url.Parse(candidate); err == nil && strings.Contains(u.Path, "/hls/") {
+			if https && firstVariant == "" {
+				firstVariant = candidate
+			}
 			continue
 		}
-		if strings.HasPrefix(candidate, "https://") {
-			return candidate, nil
+		if !https {
+			if first == "" {
+				first = candidate
+			}
+			continue
 		}
-		if first == "" {
-			first = candidate
-		}
+		return candidate, nil
+	}
+	if firstVariant != "" {
+		return firstVariant, nil
 	}
 	if first != "" {
 		return first, nil
 	}
-	return "", errors.New("player page contains no HLS URL")
+	return "", errors.New("page contains no HLS URL")
 }
 
 func normaliseBGTVStreamURL(raw string) (string, bool) {
 	candidate := strings.ReplaceAll(html.UnescapeString(strings.TrimSpace(raw)), `\/`, "/")
 	u, err := url.Parse(candidate)
-	if err != nil || u.Host == "" {
+	if err != nil {
 		return "", false
 	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+	// A bare manifest path is legal in a player configuration and is resolved
+	// against the page by the caller.
+	if u.Host == "" && !strings.HasPrefix(candidate, "/") {
+		return "", false
+	}
+	if scheme := strings.ToLower(u.Scheme); u.Host != "" && scheme != "http" && scheme != "https" {
 		return "", false
 	}
 	return candidate, true
@@ -436,10 +622,10 @@ func fetchBGTVWithHeaders(ctx context.Context, client *http.Client, hdrs map[str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, fmt.Errorf("seirsanduk is throttling requests (HTTP %d)", resp.StatusCode)
+		return nil, fmt.Errorf("upstream is throttling requests (HTTP %d)", resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("seirsanduk returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("upstream returned HTTP %d for %s", resp.StatusCode, target)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
 }
