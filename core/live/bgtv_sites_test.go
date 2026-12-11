@@ -194,9 +194,8 @@ func TestBGScrapeSourceRouting(t *testing.T) {
 }
 
 func TestBGPresetsExistInGo(t *testing.T) {
-	// Both BG scrapers must be in the preset table the server uses. gledaitv is
-	// listed but off by default: its player currently cannot load a manifest,
-	// so offering it enabled would present a source that cannot play.
+	// Both BG scrapers must be in the preset table the server uses, and both are
+	// on by default: each gives the other's channels an independent stream.
 	var found bool
 	for _, p := range builtinPresets {
 		if p.ID == gledaiTVScraperID {
@@ -204,8 +203,8 @@ func TestBGPresetsExistInGo(t *testing.T) {
 			if p.Kind != "scrape" {
 				t.Fatalf("gledaitv kind should be scrape, got %q", p.Kind)
 			}
-			if p.Enabled {
-				t.Error("gledaitv should be off by default while the site cannot serve a manifest")
+			if !p.Enabled {
+				t.Error("gledaitv should be on by default: it is the second independent BG source")
 			}
 			if p.URL != gledaiTVUpstream {
 				t.Fatalf("preset url %q should match the profile host", p.URL)

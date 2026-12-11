@@ -172,8 +172,8 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
     BuiltinPlaylistPreset(
         id = "bgtv_gledai",
         title = "BG Live TV · GledaiTV",
-        subtitle = "gledaitv.live — ~82 BG channels (currently off: the site's own player cannot load its manifest)",
-        defaultEnabled = false
+        subtitle = "gledaitv.live — ~82 BG channels, both players tried per channel",
+        defaultEnabled = true
     )
 )
 
