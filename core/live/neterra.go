@@ -412,6 +412,8 @@ func neterraLoginLocked(ctx context.Context) error {
 	req.Header.Set("Origin", neterraUpstream)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "*/*")
+	req.Header.Set("X-CSRF-TOKEN", token)
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -422,6 +424,7 @@ func neterraLoginLocked(ctx context.Context) error {
 
 	switch resp.StatusCode {
 	case http.StatusPaymentRequired:
+		log.Printf("[LIVE] neterra: subscription gate (HTTP 402): %s", neterraSnippet(payload))
 		return errNeterraNoSubscription
 	case http.StatusOK, http.StatusFound, http.StatusSeeOther:
 		// fall through to the body check
@@ -437,8 +440,12 @@ func neterraLoginLocked(ctx context.Context) error {
 	// it (as the 2018 addon did) reports a false failure on every good login.
 	// A session cookie alone is not proof either: Laravel issues one to every
 	// visitor, signed in or not.
-	signed := neterraSignedRE.Match(payload)
-	if !signed && !neterraHasSessionCookie(client) {
+	// Only the site's own signed-in marker counts. A session cookie is issued to
+	// every anonymous visitor, so accepting one as proof let a rejected login
+	// through and the failure surfaced later as an empty channel list.
+	if !neterraSignedRE.Match(payload) {
+		log.Printf("[LIVE] neterra: sign-in was not accepted (HTTP %d, %d bytes): %s",
+			resp.StatusCode, len(payload), neterraSnippet(payload))
 		return errNeterraBadCredentials
 	}
 
@@ -450,21 +457,16 @@ func neterraLoginLocked(ctx context.Context) error {
 	return nil
 }
 
-func neterraHasSessionCookie(client *http.Client) bool {
-	if client == nil || client.Jar == nil {
-		return false
+// neterraSnippet renders the start of a page with whitespace collapsed, for
+// logs and for the message the app shows. It is deliberately short: this is a
+// diagnostic for a rejected sign-in, not a place to copy a whole page.
+func neterraSnippet(body []byte) string {
+	text := strings.Join(strings.Fields(string(body)), " ")
+	const max = 320
+	if len(text) > max {
+		return text[:max] + "…"
 	}
-	base, err := url.Parse(neterraUpstream + "/")
-	if err != nil {
-		return false
-	}
-	for _, c := range client.Jar.Cookies(base) {
-		name := strings.ToLower(c.Name)
-		if strings.Contains(name, "session") || strings.Contains(name, "remember") || strings.Contains(name, "auth") {
-			return c.Value != ""
-		}
-	}
-	return false
+	return text
 }
 
 func neterraFetchCSRF(ctx context.Context, client *http.Client, target string) (string, []byte, error) {
@@ -518,12 +520,12 @@ func neterraListLocked(ctx context.Context) ([]neterraChannel, error) {
 		// Name the two things that actually produce this: the page did not
 		// render a list, or the parser no longer matches it.
 		signedIn := neterraSignedRE.Match(body)
-		log.Printf("[LIVE] neterra: empty channel list (%d bytes, signed_in=%t, data_ids=%d)",
-			len(body), signedIn, len(neterraDataIDRE.FindAllSubmatch(body, -1)))
+		ids := len(neterraDataIDRE.FindAllSubmatch(body, -1))
+		log.Printf("[LIVE] neterra: empty channel list (%d bytes, signed_in=%t, data_ids=%d): %s",
+			len(body), signedIn, ids, neterraSnippet(body))
 		return nil, fmt.Errorf(
-			"neterra: channel list was empty (%d bytes fetched, signed_in=%t); "+
-				"the /live page rendered no channel links",
-			len(body), signedIn)
+			"neterra: channel list was empty (%d bytes fetched, signed_in=%t, data_ids=%d): %s",
+			len(body), signedIn, ids, neterraSnippet(body))
 	}
 	neterraAcc.channels = list
 	neterraAcc.channelsAt = time.Now()

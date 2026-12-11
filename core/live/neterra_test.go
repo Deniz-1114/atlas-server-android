@@ -583,7 +583,8 @@ func TestNeterraLoginNoSubscription(t *testing.T) {
 }
 
 func TestNeterraLoginBadCredentials(t *testing.T) {
-	// A failed sign-in re-renders the form: no signed-in marker and no cookie.
+	// A failed sign-in re-renders the form: no signed-in marker, so the login is
+	// rejected even though the request succeeded.
 	srv := neterraStub(t, neterraSignInPageWithToken, http.StatusOK, `<p>Invalid credentials</p>`)
 	pointNeterraAt(t, srv.URL)
 
@@ -759,5 +760,42 @@ func TestNeterraChannelsFromIDsFallback(t *testing.T) {
 	}
 	if list[0].ID != "100171" || !strings.HasPrefix(list[0].URL, neterraUpstream+"/live/") {
 		t.Errorf("channel = %+v", list[0])
+	}
+}
+
+// Regression: a session cookie is issued to every anonymous visitor, so it must
+// not be accepted as proof of a sign-in. Before this was tightened, a rejected
+// login passed and failed later as an empty channel list.
+func TestNeterraLoginCookieWithoutMarkerIsRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(neterraSignInPageWithToken))
+			return
+		}
+		// 200, a session cookie, but no signed-in marker: exactly what an
+		// anonymous visitor gets.
+		http.SetCookie(w, &http.Cookie{Name: "neterra_session", Value: "anon", Path: "/"})
+		_, _ = w.Write([]byte(`<html><body>Моля, влезте в профила си</body></html>`))
+	}))
+	defer srv.Close()
+	pointNeterraAt(t, srv.URL)
+
+	status, _, err := SetNeterraCredentials(t.TempDir(), "user@example.com", "wrong")
+	if !errors.Is(err, errNeterraBadCredentials) {
+		t.Fatalf("err = %v, want errNeterraBadCredentials", err)
+	}
+	if status != NeterraStatusBadCredentials {
+		t.Errorf("status = %q, want %q", status, NeterraStatusBadCredentials)
+	}
+}
+
+func TestNeterraSnippetIsBounded(t *testing.T) {
+	body := []byte(strings.Repeat("Съдържание ", 500))
+	got := neterraSnippet(body)
+	if len(got) > 400 {
+		t.Errorf("snippet is %d bytes, want it bounded", len(got))
+	}
+	if strings.Contains(got, "\n") {
+		t.Error("snippet still contains newlines")
 	}
 }
