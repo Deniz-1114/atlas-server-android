@@ -100,6 +100,73 @@ func discoverBGTVM3U(ctx context.Context, client *http.Client) (string, error) {
 	return content, nil
 }
 
+// discoverBGTVSiteM3U lists every channel on one site as an entry whose URL is
+// the channel page. The resolver swaps in a freshly signed CDN URL at playback.
+//
+// The list is fetched live and cached by the shared snapshot store, so a channel
+// added on the site appears without a restart or a code change.
+func discoverBGTVSiteM3U(ctx context.Context, profile *bgSiteProfile, client *http.Client) (string, error) {
+	if profile == nil {
+		return "", errNotBGTVPage
+	}
+	body, err := fetchBGTVSite(ctx, client, profile, strings.TrimRight(profile.Host, "/")+profile.ListPath)
+	if err != nil {
+		return "", err
+	}
+	content := parseBGTVSiteList(body, profile)
+	if !strings.Contains(content, "#EXTINF") {
+		return "", fmt.Errorf("%s: listing page yielded no channel entries", profile.ID)
+	}
+	return content, nil
+}
+
+// parseBGTVSiteList builds an M3U from a site's listing page using the
+// profile's anchor pattern. Every entry keeps a stable tvg-id
+// ("<site id>_<slug>"), so overrides and EPG survive a refresh, and the URL is
+// the public channel page rather than a stream.
+func parseBGTVSiteList(body []byte, profile *bgSiteProfile) string {
+	var out strings.Builder
+	out.WriteString("#EXTM3U\n")
+	seen := make(map[string]bool)
+	for _, match := range profile.AnchorRE.FindAllSubmatch(body, -1) {
+		slug := ""
+		inner := ""
+		// The seirsanduk pattern captures the slug in group 2 and the HTML in 3;
+		// the gledaitv one captures the slug in 1 and the HTML in 2.
+		if len(match) >= 4 {
+			slug = strings.TrimSpace(string(match[2]))
+			inner = string(match[3])
+		} else if len(match) >= 3 {
+			slug = strings.TrimSpace(string(match[1]))
+			inner = string(match[2])
+		}
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+
+		name := strings.Join(strings.Fields(html.UnescapeString(bgTVTagRE.ReplaceAllString(inner, " "))), " ")
+		if name == "" {
+			name = strings.ReplaceAll(slug, "-", " ")
+		}
+		logo := ""
+		if m := bgTVImgRE.FindSubmatch([]byte(inner)); m != nil {
+			logo = strings.TrimSpace(html.UnescapeString(string(m[1])))
+			if strings.HasPrefix(logo, "/") {
+				logo = strings.TrimRight(profile.Host, "/") + logo
+			}
+		}
+		attrs := fmt.Sprintf("tvg-id=\"%s_%s\" tvg-name=\"%s\" group-title=\"%s\"",
+			profile.ID, safeM3UAttr(slug), safeM3UAttr(name), safeM3UAttr(profile.Group))
+		if logo != "" {
+			attrs += fmt.Sprintf(" tvg-logo=\"%s\"", safeM3UAttr(logo))
+		}
+		fmt.Fprintf(&out, "#EXTINF:-1 %s,%s\n%s\n", attrs,
+			strings.ReplaceAll(name, ",", " "), profile.pageURL(slug))
+	}
+	return out.String()
+}
+
 // parseBGTVChannelList turns the site's channel grid into an M3U playlist. Every entry
 // keeps tvg-id "bgtv_<slug>" so overrides/EPG stay stable across refreshes, and
 // tvg-name is the human name so the same channel can be merged as a backup mirror of
@@ -178,13 +245,19 @@ func isBGTVPage(raw string) bool {
 
 // refreshBGTVStream resolves a channel page to a currently valid signed HLS URL.
 func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string) (string, error) {
-	slug, ok := seirsandukChannelID(pageURL)
+	profile := bgSiteForURL(pageURL)
+	if profile == nil {
+		return "", errNotBGTVPage
+	}
+	slug, ok := profile.slugFromPageURL(pageURL)
 	if !ok {
 		return "", errNotBGTVPage
 	}
+	// Cache per site: the same slug on two sites is two different streams.
+	cacheKey := profile.ID + ":" + slug
 
 	now := time.Now()
-	if entry, ok := bgTVStreamGet(slug); ok {
+	if entry, ok := bgTVStreamGet(cacheKey); ok {
 		if now.Before(entry.renewsAt) {
 			return entry.url, nil
 		}
@@ -193,18 +266,18 @@ func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string)
 		}
 	}
 
-	streamURL, err := scrapeBGTVStream(ctx, client, slug)
+	streamURL, err := scrapeBGTVStreamFor(ctx, client, profile, slug)
 	if err != nil {
-		if entry, ok := bgTVStreamGet(slug); ok && entry.url != "" && now.Sub(entry.fetchedAt) < bgTVStreamStaleTTL {
-			log.Printf("[LIVE] seirsanduk %s: %v; reusing last good stream URL", slug, err)
-			bgTVStreamTouch(slug, now)
+		if entry, ok := bgTVStreamGet(cacheKey); ok && entry.url != "" && now.Sub(entry.fetchedAt) < bgTVStreamStaleTTL {
+			log.Printf("[LIVE] %s %s: %v; reusing last good stream URL", profile.ID, slug, err)
+			bgTVStreamTouch(cacheKey, now)
 			return entry.url, nil
 		}
 		return "", err
 	}
 
 	expiresAt := bgTVExpiryOf(streamURL, now)
-	bgTVStreamPut(slug, bgTVStreamEntry{
+	bgTVStreamPut(cacheKey, bgTVStreamEntry{
 		url:         streamURL,
 		expiresAt:   expiresAt,
 		renewsAt:    expiresAt.Add(-bgTVStreamRenewMargin),
@@ -214,10 +287,20 @@ func refreshBGTVStream(ctx context.Context, client *http.Client, pageURL string)
 	return streamURL, nil
 }
 
-// scrapeBGTVStream reads the player page and pulls the jwplayer file: URL out of it.
+// scrapeBGTVStream keeps the seirsanduk entry point for callers that still
+// pass a bare slug.
 func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (string, error) {
-	target := bgTVUpstream + "/?id=" + url.QueryEscape(slug)
-	body, err := fetchBGTV(ctx, client, target)
+	if p := bgSiteByID(bgTVScraperID); p != nil {
+		return scrapeBGTVStreamFor(ctx, client, p, slug)
+	}
+	return "", errNotBGTVPage
+}
+
+// scrapeBGTVStreamFor reads a site's player page and pulls the jwplayer file:
+// URL out of it. The player page is the only place the signed HLS URL lives.
+func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSiteProfile, slug string) (string, error) {
+	target := profile.playerURL(slug)
+	body, err := fetchBGTVSite(ctx, client, profile, target)
 	if err != nil {
 		return "", err
 	}
@@ -245,7 +328,7 @@ func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (st
 	if first != "" {
 		return first, nil
 	}
-	return "", fmt.Errorf("seirsanduk channel %q page contains no HLS URL", slug)
+	return "", fmt.Errorf("%s channel %q: player page contains no HLS URL", profile.ID, slug)
 }
 
 func normaliseBGTVStreamURL(raw string) (string, bool) {
@@ -277,7 +360,19 @@ func bgTVExpiryOf(raw string, now time.Time) time.Time {
 	return now.Add(bgTVStreamDefaultTTL)
 }
 
+func fetchBGTVSite(ctx context.Context, client *http.Client, profile *bgSiteProfile, target string) ([]byte, error) {
+	return fetchBGTVWithHeaders(ctx, client, profile.headers(), target)
+}
+
 func fetchBGTV(ctx context.Context, client *http.Client, target string) ([]byte, error) {
+	var hdrs map[string]string
+	if p := bgSiteByID(bgTVScraperID); p != nil {
+		hdrs = p.headers()
+	}
+	return fetchBGTVWithHeaders(ctx, client, hdrs, target)
+}
+
+func fetchBGTVWithHeaders(ctx context.Context, client *http.Client, hdrs map[string]string, target string) ([]byte, error) {
 	if client == nil {
 		client = &http.Client{Timeout: bgTVFetchTimeout}
 	}
@@ -287,7 +382,7 @@ func fetchBGTV(ctx context.Context, client *http.Client, target string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range bgTVHeaders() {
+	for k, v := range hdrs {
 		req.Header.Set(k, v)
 	}
 	resp, err := client.Do(req)

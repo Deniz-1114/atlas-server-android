@@ -448,7 +448,7 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 		// seirsanduk channel pages carry no stream URL of their own: the signed HLS
 		// link lives on the player page and expires every couple of hours, so it is
 		// resolved here on demand (see bgtv.go).
-		if isBGTVPage(rawURL) {
+		if isBGPage(rawURL) {
 			refreshed, err := refreshBGTVStream(ctx, &http.Client{Timeout: bgTVFetchTimeout}, rawURL)
 			if err != nil {
 				log.Printf("[LIVE] seirsanduk stream refresh failed for %q: %v", label, err)
