@@ -958,6 +958,11 @@ fun AtlasServerScreen() {
                                 showMessage(context.getString(R.string.streams_epg_removed))
                             }
                         },
+                        onPersistNeterraUsername = { username ->
+                            scope.launch {
+                                app.settings.updateNeterraUsername(username)
+                            }
+                        },
                         onNotify = ::showMessage
                             )
                         } else {

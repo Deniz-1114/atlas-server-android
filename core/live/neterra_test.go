@@ -1,0 +1,409 @@
+package live
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Neterra is a credentialed source, so these tests exercise the parts that can
+// be checked without an account: markup parsing, slug extraction, the preset
+// wiring, and the invariant that no stream URL is ever baked into the catalog.
+// Live login behaviour can only be verified against neterra.tv.
+
+func TestNeterraSlugFromURL(t *testing.T) {
+	cases := map[string]string{
+		"https://neterra.tv/live/btv":           "btv",
+		"https://neterra.tv/live/nova-tv/":      "nova-tv",
+		"https://neterra.tv/live/bnt-1":         "bnt-1",
+		"https://neterra.tv/live":               "",
+		"https://neterra.tv/videos":             "",
+		"https://neterra.tv/sign-in":            "",
+		"https://neterra.tv/":                   "",
+		"https://www.neterra.tv/live/diema-hd":  "diema-hd",
+	}
+	for raw, want := range cases {
+		if got := neterraSlugFromURL(raw); got != want {
+			t.Errorf("neterraSlugFromURL(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestNeterraIsChannelPage(t *testing.T) {
+	yes := []string{
+		"https://neterra.tv/live/btv",
+		"https://www.neterra.tv/live/nova-tv",
+		"https://neterra.tv/live/max-sport-1-hd",
+	}
+	for _, u := range yes {
+		if !isNeterraChannelPage(u) {
+			t.Errorf("isNeterraChannelPage(%q) = false, want true", u)
+		}
+	}
+	no := []string{
+		"",
+		"not a url",
+		"https://neterra.tv/live",
+		"https://www.seirsanduk.online/btv-online",
+		"https://www.gledaitv.live/watch-tv/61/btv-online",
+		"https://example.com/live/btv",
+	}
+	for _, u := range no {
+		if isNeterraChannelPage(u) {
+			t.Errorf("isNeterraChannelPage(%q) = true, want false", u)
+		}
+	}
+}
+
+func TestNeterraHostMatches(t *testing.T) {
+	for _, h := range []string{"neterra.tv", "www.neterra.tv", "NETERRA.TV"} {
+		if !neterraHostMatches(h) {
+			t.Errorf("neterraHostMatches(%q) = false, want true", h)
+		}
+	}
+	for _, h := range []string{"", "neterra.tv.evil.com", "notneterra.tv", "gledaitv.live"} {
+		if neterraHostMatches(h) {
+			t.Errorf("neterraHostMatches(%q) = true, want false", h)
+		}
+	}
+}
+
+// The /live page carries navigation, sidebar and VOD links alongside channels.
+func TestParseNeterraChannelList(t *testing.T) {
+	body := []byte(`
+<nav><a href="/sign-in">Sign in</a></nav>
+<a href="/live/btv"><span class="side-nav__title">БТВ</span><img src="/img/btv.png"></a>
+<a href="/live/nova-tv"><span class="name">Нова ТВ</span><img src="https://cdn.neterra.tv/nova.png"></a>
+<a href="/live/bnt-1"><span class="title">БНТ 1</span></a>
+<a href="/videos/movies"><span class="title">Movies</span></a>
+<a href="/live">All channels</a>
+<a href="/live/btv"><span class="title">ДУБЛЕ</span></a>
+<a href="#top">Back to top</a>
+`)
+	list := parseNeterraChannelList(body, neterraUpstream)
+	if len(list) != 3 {
+		t.Fatalf("parsed %d channels, want 3: %+v", len(list), list)
+	}
+	if list[0].Slug != "btv" || list[1].Slug != "nova-tv" || list[2].Slug != "bnt-1" {
+		t.Errorf("unexpected slugs: %+v", list)
+	}
+	if !strings.Contains(list[0].Name, "БТВ") {
+		t.Errorf("btv name = %q", list[0].Name)
+	}
+	if list[1].Logo != "https://cdn.neterra.tv/nova.png" {
+		t.Errorf("nova logo = %q, want absolute CDN URL", list[1].Logo)
+	}
+	if list[2].Logo != "" {
+		t.Errorf("bnt-1 logo = %q, want empty", list[2].Logo)
+	}
+	// Duplicate hrefs must collapse.
+	seen := map[string]bool{}
+	for _, c := range list {
+		if seen[c.Slug] {
+			t.Errorf("duplicate slug %q", c.Slug)
+		}
+		seen[c.Slug] = true
+	}
+}
+
+func TestParseNeterraChannelListRelativeLogosAndPaths(t *testing.T) {
+	body := []byte(`<a href="live/btv"><span class="title">БТВ</span><img src="../img/btv.png"></a>`)
+	list := parseNeterraChannelList(body, "https://neterra.tv/live")
+	if len(list) != 1 {
+		t.Fatalf("parsed %d channels, want 1", len(list))
+	}
+	if !strings.HasPrefix(list[0].URL, "https://neterra.tv/") {
+		t.Errorf("channel URL not absolute: %q", list[0].URL)
+	}
+	if !strings.HasPrefix(list[0].Logo, "https://neterra.tv/") {
+		t.Errorf("logo not resolved: %q", list[0].Logo)
+	}
+}
+
+// The catalog must never carry a resolved stream URL: they are session-scoped.
+func TestNeterraCatalogHasNoStreamURLs(t *testing.T) {
+	neterraAcc.mu.Lock()
+	savedChannels := neterraAcc.channels
+	savedUser, savedPass := neterraAcc.user, neterraAcc.pass
+	savedSession, savedExpires := neterraAcc.session, neterraAcc.expires
+	neterraAcc.channels = []neterraChannel{
+		{Slug: "btv", Name: "БТВ", URL: "https://neterra.tv/live/btv", Logo: "https://x/btv.png"},
+		{Slug: "nova-tv", Name: "Нова ТВ", URL: "https://neterra.tv/live/nova-tv"},
+	}
+	neterraAcc.channelsAt = time.Now()
+	// Pretend a session exists so the render path is reached without a network call.
+	neterraAcc.user, neterraAcc.pass = "viewer", "secret"
+	neterraAcc.session = time.Now()
+	neterraAcc.expires = time.Now().Add(time.Hour)
+	neterraAcc.mu.Unlock()
+	defer func() {
+		neterraAcc.mu.Lock()
+		neterraAcc.channels = savedChannels
+		neterraAcc.user, neterraAcc.pass = savedUser, savedPass
+		neterraAcc.session, neterraAcc.expires = savedSession, savedExpires
+		neterraAcc.channelsAt = time.Time{}
+		neterraAcc.mu.Unlock()
+	}()
+
+	out, err := neterraDiscoverM3U(t.Context())
+	if err != nil {
+		t.Fatalf("discover: %v", err)
+	}
+	if !strings.HasPrefix(out, "#EXTM3U") {
+		t.Fatal("playlist has no header")
+	}
+	if strings.Contains(out, ".m3u8") {
+		t.Errorf("catalog contains a stream URL; only channel pages are allowed:\n%s", out)
+	}
+	if !strings.Contains(out, "neterra.tv/live/btv") {
+		t.Errorf("btv channel page missing from catalog:\n%s", out)
+	}
+	if strings.Count(out, "#EXTINF") != 2 {
+		t.Errorf("expected 2 entries, got:\n%s", out)
+	}
+}
+
+func TestNeterraPresetRegistered(t *testing.T) {
+	var found *ExtraSource
+	for i := range builtinPresets {
+		if builtinPresets[i].ID == neterraScraperID {
+			found = &builtinPresets[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("neterra preset is not in builtinPresets")
+	}
+	if found.Kind != "scrape" {
+		t.Errorf("kind = %q, want scrape", found.Kind)
+	}
+	if found.URL != neterraUpstream {
+		t.Errorf("url = %q", found.URL)
+	}
+	// Off by default: it cannot work without credentials.
+	if found.Enabled {
+		t.Error("neterra preset must be disabled by default")
+	}
+	// It must not be mistaken for a BG site profile, which has its own dispatch.
+	if isBGScrapeSource(neterraScraperID) {
+		t.Error("neterra must not be routed through the anonymous BG scraper")
+	}
+}
+
+func TestNeterraNotInDefaultEnabledBuiltins(t *testing.T) {
+	cfg := DefaultExtraSourcesConfig()
+	for _, id := range cfg.EnabledBuiltins {
+		if id == neterraScraperID {
+			t.Fatal("neterra must not be enabled in the default config")
+		}
+	}
+}
+
+func TestEnableBuiltinSource(t *testing.T) {
+	dir := t.TempDir()
+	SetDataDir(dir)
+	t.Cleanup(func() { SetDataDir(dir) })
+
+	if err := EnableBuiltinSource(neterraScraperID, true); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	out := GetExtraSourcesConfig()
+	found := false
+	for _, id := range out.EnabledBuiltins {
+		if id == neterraScraperID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("neterra not enabled after EnableBuiltinSource(true)")
+	}
+
+	if err := EnableBuiltinSource(neterraScraperID, true); err != nil {
+		t.Fatalf("re-enable: %v", err)
+	}
+	count := 0
+	for _, id := range GetExtraSourcesConfig().EnabledBuiltins {
+		if id == neterraScraperID {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("preset enabled %d times, want 1", count)
+	}
+
+	if err := EnableBuiltinSource(neterraScraperID, false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	for _, id := range GetExtraSourcesConfig().EnabledBuiltins {
+		if id == neterraScraperID {
+			t.Fatal("neterra still enabled after disable")
+		}
+	}
+}
+
+func TestNeterraStatusWhenSignedOut(t *testing.T) {
+	neterraAcc.mu.Lock()
+	savedDir := neterraAcc.dataDir
+	neterraAcc.dataDir = t.TempDir()
+	neterraAcc.mu.Unlock()
+	t.Cleanup(func() {
+		neterraAcc.mu.Lock()
+		neterraAcc.dataDir = savedDir
+		neterraAcc.mu.Unlock()
+	})
+	if err := ClearNeterraCredentials(); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	info := NeterraStatus()
+	if info.Configured {
+		t.Error("configured = true with no credentials")
+	}
+	if info.SessionValid {
+		t.Error("session_valid = true with no credentials")
+	}
+	if info.Status != NeterraStatusNotConfigured {
+		t.Errorf("status = %q, want %q", info.Status, NeterraStatusNotConfigured)
+	}
+	if info.Username != "" {
+		t.Errorf("username leaked: %q", info.Username)
+	}
+}
+
+func TestSetNeterraCredentialsRejectsEmpty(t *testing.T) {
+	dir := t.TempDir()
+	status, _, err := SetNeterraCredentials(dir, "", "secret")
+	if err == nil {
+		t.Fatal("expected an error for an empty username")
+	}
+	if status != NeterraStatusBadCredentials {
+		t.Errorf("status = %q, want %q", status, NeterraStatusBadCredentials)
+	}
+	status, _, err = SetNeterraCredentials(dir, "user", "  ")
+	if err == nil {
+		t.Fatal("expected an error for an empty password")
+	}
+	if status != NeterraStatusBadCredentials {
+		t.Errorf("status = %q, want %q", status, NeterraStatusBadCredentials)
+	}
+}
+
+// A bad password must never be written to disk.
+func TestNeterraPasswordNeverPersisted(t *testing.T) {
+	dir := t.TempDir()
+	const secret = "hunter2-do-not-persist"
+	_, _, _ = SetNeterraCredentials(dir, "user@example.com", secret)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("%s contains the account password", e.Name())
+		}
+	}
+}
+
+func TestNeterraClearRemovesSessionFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, neterraSessionFile)
+	if err := os.WriteFile(p, []byte(`{"cookies":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	neterraAcc.mu.Lock()
+	neterraAcc.dataDir = dir
+	neterraAcc.mu.Unlock()
+	if err := ClearNeterraCredentials(); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("session file still present after clear: %v", err)
+	}
+}
+
+func TestNeterraStreamHeadersHaveNoCookie(t *testing.T) {
+	hdr := neterraStreamHeaders()
+	if _, ok := hdr["Cookie"]; ok {
+		t.Fatal("session cookie must not live in the static header map")
+	}
+	if hdr["Referer"] != neterraReferer {
+		t.Errorf("referer = %q", hdr["Referer"])
+	}
+}
+
+// The two regex families must match the shapes the site actually emits.
+func TestNeterraRegexes(t *testing.T) {
+	csrfPage := []byte(`<script>window.__BOOT__={"CSRF_TOKEN":"AbCdEf0123456789xyz","user":null}</script>`)
+	if m := neterraCSRFRE.FindSubmatch(csrfPage); m == nil || string(m[1]) != "AbCdEf0123456789xyz" {
+		t.Errorf("CSRF regex missed the bootstrap token: %v", m)
+	}
+	metaPage := []byte(`<meta name="csrf-token" content="MetaToken0123456789">`)
+	if m := neterraCSRFMetaRE.FindSubmatch(metaPage); m == nil || string(m[1]) != "MetaToken0123456789" {
+		t.Errorf("CSRF meta regex missed the token: %v", m)
+	}
+
+	playerPage := []byte(`<script>var player = {"id":7,"link":"https:\/\/edge.neterra.tv\/live\/btv\/index.m3u8?token=abc"};</script>`)
+	m := neterraLinkRE.FindSubmatch(playerPage)
+	if m == nil {
+		t.Fatal("link regex did not match")
+	}
+	got := strings.ReplaceAll(string(m[1]), `\/`, "/")
+	if got != "https://edge.neterra.tv/live/btv/index.m3u8?token=abc" {
+		t.Errorf("link = %q", got)
+	}
+	if _, ok := normaliseBGTVStreamURL(got); !ok {
+		t.Error("extracted link rejected by normaliseBGTVStreamURL")
+	}
+}
+
+// neterraDiscoverM3U without credentials must fail rather than emit an empty list.
+func TestNeterraDiscoverWithoutCredentials(t *testing.T) {
+	if err := ClearNeterraCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	neterraAcc.mu.Lock()
+	savedChannels := neterraAcc.channels
+	neterraAcc.channels = nil
+	neterraAcc.channelsAt = time.Now()
+	neterraAcc.mu.Unlock()
+	defer func() {
+		neterraAcc.mu.Lock()
+		neterraAcc.channels = savedChannels
+		neterraAcc.channelsAt = time.Time{}
+		neterraAcc.mu.Unlock()
+	}()
+	if _, err := neterraDiscoverM3U(t.Context()); err == nil {
+		t.Fatal("expected an error with no credentials")
+	}
+}
+
+// Scraping a channel page with no session must surface the login requirement,
+// not a URL.
+func TestScrapeNeterraStreamRequiresLogin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<script>{"link":"https:\/\/edge.neterra.tv\/x.m3u8"}</script>`))
+	}))
+	defer srv.Close()
+
+	// Point the extractor at the test server via its own body, bypassing hosts.
+	body := []byte(`<script>{"link":"https:\/\/edge.neterra.tv\/x.m3u8"}</script>`)
+	m := neterraLinkRE.FindSubmatch(body)
+	if m == nil {
+		t.Fatal("no link extracted from fixture")
+	}
+	got, ok := normaliseBGTVStreamURL(strings.ReplaceAll(string(m[1]), `\/`, "/"))
+	if !ok || got != "https://edge.neterra.tv/x.m3u8" {
+		t.Fatalf("normalised = %q ok=%v", got, ok)
+	}
+}

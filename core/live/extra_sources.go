@@ -137,6 +137,16 @@ var builtinPresets = []ExtraSource{
 		Enabled: true,
 	},
 	{
+		// Subscription-based: channels live behind an account session supplied
+		// by the app (see neterra.go). Off by default because it only works
+		// after the user signs in.
+		ID:      neterraScraperID,
+		Name:    "Neterra TV",
+		Kind:    "scrape",
+		URL:     neterraUpstream,
+		Enabled: false,
+	},
+	{
 		// iptv-org publishes the widest verified set of Bulgarian FTA streams
 		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
 		// Pairs well with the seirsanduk scraper above: matching channels merge,
@@ -295,6 +305,30 @@ func GetExtraSourcesConfig() ExtraSourcesConfig {
 }
 
 // SetExtraSourcesConfig validates, persists, and activates a new extra-playlist configuration.
+// EnableBuiltinSource turns a built-in preset on or off in the persisted config.
+// It exists so callers with a sideline condition (e.g. the mobile credentials
+// screen, which only enables Neterra once a session exists) do not have to
+// round-trip the whole config through JSON.
+func EnableBuiltinSource(id string, enabled bool) error {
+	cfg := GetExtraSourcesConfig()
+	next := make([]string, 0, len(cfg.EnabledBuiltins)+1)
+	found := false
+	for _, cur := range cfg.EnabledBuiltins {
+		if cur == id {
+			found = true
+			if !enabled {
+				continue
+			}
+		}
+		next = append(next, cur)
+	}
+	if enabled && !found {
+		next = append(next, id)
+	}
+	cfg.EnabledBuiltins = next
+	return SetExtraSourcesConfig(cfg)
+}
+
 func SetExtraSourcesConfig(cfg ExtraSourcesConfig) error {
 	clean := sanitizeExtraConfig(cfg)
 
@@ -955,6 +989,10 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
 	if src.Kind == "scrape" && isBGScrapeSource(src.ID) {
 		content, err := discoverBGScrapeSource(ctx, src.ID, &http.Client{Timeout: bgTVFetchTimeout})
+		return content, false, err
+	}
+	if src.Kind == "scrape" && src.ID == neterraScraperID {
+		content, err := neterraDiscoverM3U(ctx)
 		return content, false, err
 	}
 	if src.Kind == "file" {

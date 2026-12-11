@@ -158,6 +158,12 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         defaultEnabled = false
     ),
     BuiltinPlaylistPreset(
+        id = "neterra",
+        title = "Neterra TV",
+        subtitle = "neterra.tv — subscription account, ~118 BG channels, session held in-app",
+        defaultEnabled = false
+    ),
+    BuiltinPlaylistPreset(
         id = "iptv_org_bg",
         title = "iptv-org · Bulgaria",
         subtitle = "streams/bg.m3u — ~85 BG channels: bTV, Nova, Diema, Max Sport…",
@@ -186,6 +192,10 @@ val VALID_BUILTIN_PLAYLIST_IDS: Set<String> =
 // Presets that exist only in the embedded Go engine. Kept so an id that is not
 // renderable by this app version is still forwarded to the server instead of being
 // silently dropped from the config.
+// Presets that cannot work without a user-provided account. The UI renders
+// these with a credentials card instead of a plain on/off switch.
+val CREDENTIAL_PRESET_IDS: Set<String> = setOf("neterra")
+
 val SERVER_ONLY_BUILTIN_IDS: Set<String> = emptySet()
 
 val AtlasJson = Json {
@@ -465,6 +475,22 @@ fun evaluateDeviceGuard(
     return GuardDecision.NONE
 }
 
+/**
+ * Result of a neterra.tv sign-in or status query, produced by the in-process Go
+ * engine. Never carries the password back.
+ */
+@Serializable
+data class NeterraAuthResult(
+    /** "ok" | "bad_credentials" | "no_subscription" | "unreachable" | "not_configured" */
+    val status: String = "not_configured",
+    val configured: Boolean = false,
+    val username: String = "",
+    @SerialName("session_valid") val sessionValid: Boolean = false,
+    @SerialName("expires_in") val expiresIn: Long = 0L,
+    val channels: Int = 0,
+    val error: String = ""
+)
+
 @Serializable
 data class SourceMergeResult(
     val id: String = "",
@@ -536,7 +562,9 @@ data class ServerSettings(
     val lowBatteryGuardEnabled: Boolean = false,
     val minBatteryPercent: Int = 15,
     val extraMediaDir: String = "",
-    val radioCountry: String = "TR"
+    val radioCountry: String = "TR",
+    /** Neterra account name, kept only so the sign-in field is pre-filled. */
+    val neterraUsername: String = ""
 ) {
     val bindHost: String
         get() = if (bindLan) "0.0.0.0" else "127.0.0.1"

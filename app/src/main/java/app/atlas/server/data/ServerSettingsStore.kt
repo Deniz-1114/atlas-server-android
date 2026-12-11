@@ -53,6 +53,10 @@ class ServerSettingsStore(private val context: Context) {
         private val KEY_MIN_BATTERY_PERCENT = intPreferencesKey("min_battery_percent")
         private val KEY_EXTRA_MEDIA_DIR = stringPreferencesKey("extra_media_dir")
         private val KEY_RADIO_COUNTRY = stringPreferencesKey("radio_country")
+        // Neterra account. The password is stored by the Go engine's session
+        // file only after a successful sign-in; the username is kept here so the
+        // field is pre-filled and the account survives a restart.
+        private val KEY_NETERRA_USERNAME = stringPreferencesKey("neterra_username")
 
         // Crash recovery stats (persisted across OS kills & START_STICKY restarts)
         private val KEY_CLEAN_SHUTDOWN = booleanPreferencesKey("stat_clean_shutdown")
@@ -141,7 +145,8 @@ class ServerSettingsStore(private val context: Context) {
             lowBatteryGuardEnabled = prefs[KEY_LOW_BATTERY_GUARD_ENABLED] ?: false,
             minBatteryPercent = (prefs[KEY_MIN_BATTERY_PERCENT] ?: 15).coerceIn(5, 50),
             extraMediaDir = prefs[KEY_EXTRA_MEDIA_DIR].orEmpty(),
-            radioCountry = normalizeRadioCountry(prefs[KEY_RADIO_COUNTRY])
+            radioCountry = normalizeRadioCountry(prefs[KEY_RADIO_COUNTRY]),
+            neterraUsername = prefs[KEY_NETERRA_USERNAME].orEmpty()
         )
     }
 
@@ -221,6 +226,12 @@ class ServerSettingsStore(private val context: Context) {
             prefs[KEY_INCLUDE_NEW_EXTRA_CHANNELS] = enabled
         }
         return getSettings().toExtraSourcesConfig()
+    }
+
+    suspend fun updateNeterraUsername(username: String) {
+        context.serverDataStore.edit { prefs ->
+            prefs[KEY_NETERRA_USERNAME] = username.trim()
+        }
     }
 
     suspend fun toggleBuiltinPlaylist(presetId: String, enabled: Boolean): ExtraSourcesConfig {

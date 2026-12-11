@@ -526,6 +526,71 @@ func SetAdminToken(token string) {
 	mu.Unlock()
 }
 
+// SetNeterraCredentials signs in to neterra.tv with the supplied account and
+// stores the resulting session. The password is held in memory only; only the
+// session cookie is written to <dataDir>/neterra_session.json.
+//
+// It returns a JSON status object (never containing the password):
+//
+//	{"status":"ok","channels":118}
+//	{"status":"bad_credentials"}
+//	{"status":"no_subscription"}
+//	{"status":"unreachable","error":"..."}
+func SetNeterraCredentials(dataDir string, username string, password string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	status, channels, err := live.SetNeterraCredentials(dataDir, username, password)
+	// The preset only becomes useful once a session exists, so the switch is
+	// flipped here rather than left to the UI to remember.
+	if err == nil && status == live.NeterraStatusOK {
+		_ = live.EnableBuiltinSource(live.NeterraScraperID, true)
+	}
+	out := map[string]any{"status": status, "channels": channels}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	raw, marshalErr := json.Marshal(out)
+	if marshalErr != nil {
+		return `{"status":"unreachable"}`
+	}
+	return string(raw)
+}
+
+// GetNeterraStatus reports the current neterra.tv account state without making
+// network requests. The response never includes the password.
+func GetNeterraStatus() string {
+	info := live.NeterraStatus()
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return `{"status":"unreachable"}`
+	}
+	return string(raw)
+}
+
+// ClearNeterraCredentials forgets the neterra.tv account and deletes the stored session.
+func ClearNeterraCredentials() error {
+	_ = live.EnableBuiltinSource(live.NeterraScraperID, false)
+	return live.ClearNeterraCredentials()
+}
+
+// RefreshNeterraCatalog re-lists neterra.tv channels using the in-memory session
+// and reports how many are available. Returns a JSON status object.
+func RefreshNeterraCatalog(dataDir string) string {
+	ensureLogHook()
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	if _, stats := live.ReloadChannels(context.Background()); stats.Sources != nil {
+		raw, err := json.Marshal(stats)
+		if err == nil {
+			return string(raw)
+		}
+	}
+	return "{}"
+}
+
 // SetTLSConfig enables or disables optional HTTPS/TLS for the next server start/restart.
 func SetTLSConfig(enabled bool) {
 	mu.Lock()

@@ -34,6 +34,7 @@ import app.atlas.server.data.ExtraSourcesConfig
 import app.atlas.server.data.GuardDecision
 import app.atlas.server.data.GuardPauseReason
 import app.atlas.server.data.LocalMediaItem
+import app.atlas.server.data.NeterraAuthResult
 import app.atlas.server.data.RadioStationItem
 import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerPhase
@@ -772,6 +773,32 @@ class AtlasServerService : Service() {
             if (raw.isBlank()) null
             else AtlasJson.decodeFromString(ExtraSourcesConfig.serializer(), raw)
         }.getOrNull()
+
+        // --- Neterra.TV (credentialed BG source) ---
+        // The password is handed straight to the in-process Go engine; it is
+        // never written to disk by this app and never leaves the device.
+        fun setNeterraCredentials(
+            context: Context,
+            username: String,
+            password: String
+        ): NeterraAuthResult = runCatching {
+            val raw = Mobile.setNeterraCredentials(
+                context.filesDir.absolutePath,
+                username,
+                password
+            )
+            AtlasJson.decodeFromString(NeterraAuthResult.serializer(), raw)
+        }.getOrElse { NeterraAuthResult(status = "unreachable", error = it.message) }
+
+        fun getNeterraStatus(): NeterraAuthResult = runCatching {
+            val raw = Mobile.getNeterraStatus()
+            AtlasJson.decodeFromString(NeterraAuthResult.serializer(), raw)
+        }.getOrElse { NeterraAuthResult(status = "not_configured") }
+
+        fun clearNeterraCredentials(): Boolean = runCatching {
+            Mobile.clearNeterraCredentials()
+            true
+        }.getOrDefault(false)
 
         fun startStreamHealthCheck(context: Context, force: Boolean = true): StreamHealthSummary? = runCatching {
             val raw = Mobile.startStreamHealthCheck(context.filesDir.absolutePath, force)
