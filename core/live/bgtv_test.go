@@ -147,10 +147,36 @@ func TestNormaliseBGTVStreamURL(t *testing.T) {
 			t.Errorf("normaliseBGTVStreamURL(%q) = (%q, %v), want %q", tc.in, got, ok, tc.want)
 		}
 	}
-	for _, bad := range []string{"", "not a url", "/relative/path.m3u8", "ftp://host/a.m3u8"} {
+	for _, bad := range []string{"", "not a url", "live/a/index.m3u8", "ftp://host/a.m3u8"} {
 		if got, ok := normaliseBGTVStreamURL(bad); ok {
 			t.Errorf("normaliseBGTVStreamURL(%q) = %q, want rejection", bad, got)
 		}
+	}
+	// A player may write the manifest as a path on its own host; it is kept and
+	// resolved against the page by the caller.
+	if got, ok := normaliseBGTVStreamURL("/live/a/index.m3u8"); !ok || got != "/live/a/index.m3u8" {
+		t.Errorf("a bare manifest path should be returned unresolved, got (%q,%v)", got, ok)
+	}
+}
+
+// A manifest written as a path must be resolved against the page it came from,
+// and a relative path with no page is not usable.
+func TestBGFirstStreamResolvesRelativeManifest(t *testing.T) {
+	body := []byte(`<script>var p={file:"/live/btv/index.m3u8?e=5&hash=z"};</script>`)
+	got, err := firstBGTVStreamInPage(body, "https://cdn.gledaitv.live/embed.php?my=btv")
+	if err != nil {
+		t.Fatalf("relative manifest not resolved: %v", err)
+	}
+	if got != "https://cdn.gledaitv.live/live/btv/index.m3u8?e=5&hash=z" {
+		t.Errorf("resolved stream = %q", got)
+	}
+	if _, err := firstBGTVStreamIn(body); err == nil {
+		t.Error("without a page a relative manifest must not be returned")
+	}
+	// The escaped-slash form and an unquoted URL are both common.
+	body = []byte("<script>src=https:\/\/mx86.glebul.com\/live\/a\/index.m3u8</script>")
+	if got, err := firstBGTVStreamIn(body); err != nil || !strings.Contains(got, "mx86.glebul.com/live/a/index.m3u8") {
+		t.Errorf("escaped/unquoted manifest not read: %q %v", got, err)
 	}
 }
 

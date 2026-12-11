@@ -568,8 +568,10 @@ func normaliseBGTVStreamURL(raw string) (string, bool) {
 	if u.Host == "" && !strings.HasPrefix(candidate, "/") {
 		return "", false
 	}
-	if scheme := strings.ToLower(u.Scheme); u.Host != "" && scheme != "http" && scheme != "https" {
-		return "", false
+	if u.Scheme != "" && u.Host != "" {
+		if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+			return "", false
+		}
 	}
 	return candidate, true
 }
