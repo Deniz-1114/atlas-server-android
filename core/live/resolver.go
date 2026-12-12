@@ -448,7 +448,7 @@ func (m *Manager) collectCandidates(ctx context.Context, targetID string) (*Chan
 		// seirsanduk channel pages carry no stream URL of their own: the signed HLS
 		// link lives on the player page and expires every couple of hours, so it is
 		// resolved here on demand (see bgtv.go).
-		if isBGTVPage(rawURL) {
+		if isBGPage(rawURL) {
 			refreshed, err := refreshBGTVStream(ctx, &http.Client{Timeout: bgTVFetchTimeout}, rawURL)
 			if err != nil {
 				log.Printf("[LIVE] seirsanduk stream refresh failed for %q: %v", label, err)
@@ -587,9 +587,21 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 	}
 	m.mu.RUnlock()
 
-	_, candidates := m.collectCandidates(ctx, targetID)
+	ch, candidates := m.collectCandidates(ctx, targetID)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("live: no stream sources found for %q", targetID)
+		// Say why, not just that nothing came out: the channel is in the catalog
+		// but the upstream did not give us a stream, and that is a different
+		// failure from an unknown channel id.
+		if ch == nil {
+			return nil, fmt.Errorf("live: unknown channel %q", targetID)
+		}
+		detail := "no source for this channel resolved to a stream"
+		if ch.StreamURL != "" {
+			// The page was fetched but the stream lives behind the page's player,
+			// so say where the failure actually was - and how to get past it.
+			detail = "the site's player gave no stream"
+		}
+		return nil, fmt.Errorf("live: no live stream found for %q (%s)", targetID, detail)
 	}
 
 	// If a specific source preference was given, move matching candidates to the front

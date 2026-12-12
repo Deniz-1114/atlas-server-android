@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,10 +23,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.UploadFile
@@ -61,6 +64,7 @@ import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.CustomM3USource
 import app.atlas.server.data.EPGStatus
+import app.atlas.server.data.IPTV_COUNTRY_PRESET_IDS
 import app.atlas.server.data.SchedulerStatus
 import app.atlas.server.data.ServerSettings
 import app.atlas.server.data.SourceMergeResult
@@ -120,6 +124,7 @@ internal fun StreamsTabContent(
     var nameInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
+    var countryPickerOpen by remember { mutableStateOf(false) }
 
     val resultsById = remember(catalogStats) {
         catalogStats?.sources.orEmpty().associateBy { it.id }
@@ -344,6 +349,74 @@ internal fun StreamsTabContent(
                     }
                 }
             }
+
+            // Everything else iptv-org covers. It is one row here and a screen of
+            // its own: ~200 country switches in this card would bury the rest.
+            HorizontalDivider(
+                color = colors.cardBorder.copy(alpha = 0.45f),
+                thickness = 0.75.dp,
+                modifier = Modifier.padding(vertical = 6.dp)
+            )
+            val selectedCountries = remember(settings.enabledBuiltinPlaylists) {
+                settings.enabledBuiltinPlaylists.count { it in IPTV_COUNTRY_PRESET_IDS }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !reloading) { countryPickerOpen = true }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Uluslararası kanallar",
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (selectedCountries == 0) {
+                            "iptv-org · ülke seç (yaklaşık 200 ülke)"
+                        } else {
+                            "iptv-org · $selectedCountries ülke açık"
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (selectedCountries > 0) {
+                        StatusBadge(
+                            label = selectedCountries.toString(),
+                            tint = colors.success,
+                            dot = true
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        if (countryPickerOpen) {
+            IptvCountriesDialog(
+                enabledBuiltinIds = settings.enabledBuiltinPlaylists.toSet(),
+                enabled = !reloading,
+                onToggleCountry = { id, checked -> onToggleBuiltin(id, checked) },
+                onDismiss = { countryPickerOpen = false }
+            )
         }
 
         // 3. Custom M3U Playlists (URL & Local File Import)
@@ -628,10 +701,7 @@ internal fun StreamsTabContent(
         // 5. Regional & Custom TV Guide (EPG) Sources
         var epgUrlInput by remember { mutableStateOf("") }
         val autoAz = "freetv_az" in settings.enabledBuiltinPlaylists || "iptv_org_az" in settings.enabledBuiltinPlaylists
-        val autoBg = "freetv_bg" in settings.enabledBuiltinPlaylists ||
-            "iptv_org_bg" in settings.enabledBuiltinPlaylists ||
-            "bgtv_seirsanduk" in settings.enabledBuiltinPlaylists
-        val autoCy = "iptv_org_cy" in settings.enabledBuiltinPlaylists
+        val autoBg = "bgtv_seirsanduk" in settings.enabledBuiltinPlaylists
 
         ServerCard {
             Text(
@@ -678,7 +748,9 @@ internal fun StreamsTabContent(
                 listOf(
                     Triple("az", "AZ", autoAz),
                     Triple("bg", "BG", autoBg),
-                    Triple("cy", "CY", autoCy)
+                    // No bundled Cyprus source any more, but the region stays
+                    // selectable by hand for a custom playlist.
+                    Triple("cy", "CY", false)
                 ).forEach { (code, tag, isAuto) ->
                     val manual = code in settings.enabledEpgRegions
                     SelectableChip(
