@@ -19,6 +19,9 @@ func TestIptvCountryIDsAndURLs(t *testing.T) {
 	if src.ID != "iptv_bg" || src.Kind != "builtin" || !src.Enabled {
 		t.Fatalf("unexpected source: %+v", src)
 	}
+	if src.Name != "iptv-org Bulgaristan" {
+		t.Fatalf("unexpected name: %s", src.Name)
+	}
 	if src.URL != "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/bg.m3u" {
 		t.Fatalf("unexpected url: %s", src.URL)
 	}
@@ -77,5 +80,38 @@ func TestIptvCountryPresetsSurviveSanitize(t *testing.T) {
 		if IsIptvCountryPreset(id) {
 			t.Fatalf("country preset %q enabled by default", id)
 		}
+	}
+}
+
+// The country playlists ship no tvg-lang and no group, so without the country
+// the merge would file a German channel as Turkish in a generic bucket.
+func TestIptvCountryPlaylistMergeUsesItsCountry(t *testing.T) {
+	playlist := "#EXTM3U\n" +
+		"#EXTINF:-1 tvg-id=\"123tv.de@SD\",1-2-3 TV\n" +
+		"https://example.com/de1.m3u8\n"
+
+	merged, _, added, _ := MergeExtraM3U(nil, "iptv-org Almanya", playlist, true, true, "de")
+	if added != 1 || len(merged) != 1 {
+		t.Fatalf("expected one channel, got added=%d len=%d", added, len(merged))
+	}
+	if merged[0].Lang != "de" {
+		t.Fatalf("lang: %s", merged[0].Lang)
+	}
+	if merged[0].Group != "Uluslararası · Almanya" {
+		t.Fatalf("group: %s", merged[0].Group)
+	}
+
+	// Without a country the old behaviour is untouched.
+	plain, _, _, _ := MergeExtraM3U(nil, "Some M3U", playlist, true, true)
+	if plain[0].Lang != "tr" || plain[0].Group != "Ekstra · Some M3U" {
+		t.Fatalf("non-country merge changed: lang=%s group=%s", plain[0].Lang, plain[0].Group)
+	}
+
+	// A group the playlist actually states is kept: only generic/empty buckets
+	// are relabelled.
+	withGroup := "#EXTM3U\n#EXTINF:-1 tvg-id=\"x.de@SD\" group-title=\"Drama\",X\nhttps://example.com/x.m3u8\n"
+	kept, _, _, _ := MergeExtraM3U(nil, "iptv-org Almanya", withGroup, true, true, "de")
+	if kept[0].Group != "Drama" {
+		t.Fatalf("stated group was overwritten: %s", kept[0].Group)
 	}
 }

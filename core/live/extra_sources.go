@@ -611,6 +611,14 @@ func isFilteredBuiltinProxy(rawURL string) bool {
 	return strings.Contains(low, "vavoo.to") || strings.Contains(low, "vavoo-iptv")
 }
 
+// countryGroupLabel is how a country's channels are grouped in the catalog.
+func countryGroupLabel(code string) string {
+	if name, ok := iptvCountryNames[code]; ok {
+		return name
+	}
+	return strings.ToUpper(code)
+}
+
 func isGenericGroup(g string) bool {
 	low := strings.ToLower(strings.TrimSpace(g))
 	return low == "" ||
@@ -732,7 +740,14 @@ func parseExtraM3UEntries(content string) []parsedExtraEntry {
 // MergeExtraM3U merges streams from an extra M3U playlist into a copy of base channels.
 // Matching channels receive additional deduplicated NamedSources; unmatched channels are
 // appended when includeNew is true.
-func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filterBuiltinProxies bool) ([]Channel, int, int, int) {
+func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filterBuiltinProxies bool, countryCodes ...string) ([]Channel, int, int, int) {
+	// countryCode is optional: when a playlist is one known iptv-org country we
+	// can label its channels with the right language and group instead of the
+	// Turkish defaults that free-to-air imports otherwise inherit.
+	countryCode := ""
+	if len(countryCodes) > 0 {
+		countryCode = strings.ToLower(strings.TrimSpace(countryCodes[0]))
+	}
 	out := make([]Channel, len(base))
 	for i, ch := range base {
 		cp := ch
@@ -865,7 +880,11 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 		group := strings.TrimSpace(e.group)
 		cleanGroup := CleanGroupName(group)
 		if isGenericGroup(group) {
-			group = "Ekstra · " + sourceLabel
+			if countryCode != "" {
+				group = "Uluslararası · " + countryGroupLabel(countryCode)
+			} else {
+				group = "Ekstra · " + sourceLabel
+			}
 			cleanGroup = group
 		}
 
@@ -879,6 +898,15 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			logo = DefaultLogo
 		}
 
+		lang := e.lang
+		// parseExtraM3UEntries defaults tvg-lang to "tr", and iptv-org country
+		// playlists carry no tvg-lang at all, so an imported German channel would
+		// otherwise be filed as Turkish. A playlist that is one country's list
+		// states the language better than the absent tag does.
+		if countryCode != "" {
+			lang = countryCode
+		}
+
 		newCh := Channel{
 			ID:         chID,
 			Key:        CleanKey(strings.TrimPrefix(chID, "tv:")),
@@ -886,7 +914,7 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			Group:      group,
 			CleanGroup: cleanGroup,
 			Logo:       logo,
-			Lang:       e.lang,
+			Lang:       lang,
 			StreamURL:  validURLs[0],
 			IsSport:    reSportText.MatchString(group + " " + displayName + " " + chID),
 		}
@@ -1082,12 +1110,15 @@ func mergeConfiguredExtraSources(ctx context.Context, base []Channel, forceRefre
 			continue
 		}
 
+		// A country preset is one iptv-org country playlist, so the merge knows
+		// which language and group its channels belong to.
 		next, bakAdded, chAdded, totalEntries := MergeExtraM3U(
 			merged,
 			src.Name,
 			p.content,
 			cfg.IncludeNewChannels,
 			src.Kind == "builtin",
+			iptvCountryCodeOf(src.ID),
 		)
 		merged = next
 		res.BackupsAdded = bakAdded

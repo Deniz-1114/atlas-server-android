@@ -34,6 +34,81 @@ us uy uz va vc ve vg vi vn ws xk ye yt za zm zw
 
 const iptvCountryURLBase = "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/"
 
+// iptvCountryNames is the label shown when a country playlist ships in the
+// merged list. Only used for the handful of countries the app can name; the
+// rest fall back to the upper-cased code, which is still recognisable.
+var iptvCountryNames = map[string]string{
+	"tr": "Türkiye",
+	"az": "Azerbaycan",
+	"bg": "Bulgaristan",
+	"cy": "Kıbrıs",
+	"de": "Almanya",
+	"fr": "Fransa",
+	"gb": "Birleşik Krallık",
+	"uk": "Birleşik Krallık",
+	"us": "ABD",
+	"ru": "Rusya",
+	"gr": "Yunanistan",
+	"ro": "Romanya",
+	"rs": "Sırbistan",
+	"mk": "Kuzey Makedonya",
+	"nl": "Hollanda",
+	"it": "İtalya",
+	"es": "İspanya",
+	"al": "Arnavutluk",
+	"ua": "Ukrayna",
+	"ge": "Gürcistan",
+	"iq": "Irak",
+	"ir": "İran",
+	"sa": "Suudi Arabistan",
+	"ae": "BAE",
+	"qa": "Katar",
+	"pk": "Pakistan",
+	"in": "Hindistan",
+	"id": "Endonezya",
+	"my": "Malezya",
+	"kz": "Kazakistan",
+	"uz": "Özbekistan",
+	"kg": "Kırgızistan",
+	"tj": "Tacikistan",
+	"tm": "Türkmenistan",
+	"sy": "Suriye",
+	"lb": "Lübnan",
+	"jo": "Ürdün",
+	"eg": "Mısır",
+	"ma": "Fas",
+	"dz": "Cezayir",
+	"tn": "Tunus",
+	"ly": "Libya",
+	"sd": "Sudan",
+	"ng": "Nijerya",
+	"ke": "Kenya",
+	"za": "Güney Afrika",
+	"ca": "Kanada",
+	"mx": "Meksika",
+	"br": "Brezilya",
+	"ar": "Arjantin",
+	"cl": "Şili",
+	"co": "Kolombiya",
+	"au": "Avustralya",
+	"nz": "Yeni Zelanda",
+	"jp": "Japonya",
+	"kr": "Güney Kore",
+	"cn": "Çin",
+	"th": "Tayland",
+	"vn": "Vietnam",
+	"ph": "Filipinler",
+	"sg": "Singapur",
+}
+
+// iptvCountryDisplayName names a country preset: "iptv-org Türkiye".
+func iptvCountryDisplayName(code string) string {
+	if name, ok := iptvCountryNames[code]; ok {
+		return "iptv-org " + name
+	}
+	return "iptv-org " + strings.ToUpper(code)
+}
+
 // IptvCountryPresetID returns the preset id for a two-letter country code.
 func IptvCountryPresetID(code string) string {
 	return "iptv_" + strings.ToLower(strings.TrimSpace(code))
@@ -57,11 +132,21 @@ func IptvCountrySource(id string) ExtraSource {
 	}
 	return ExtraSource{
 		ID:      IptvCountryPresetID(code),
-		Name:    "iptv-org " + strings.ToUpper(code),
+		Name:    iptvCountryDisplayName(code),
 		Kind:    "builtin",
 		URL:     iptvCountryURLBase + code + ".m3u",
 		Enabled: true,
 	}
+}
+
+// iptvCountryCodeOf returns the country code of a country preset id, or "" for
+// any other source.
+func iptvCountryCodeOf(id string) string {
+	code, ok := iptvCountryCodeFromPreset(id)
+	if !ok || !iptvCountryCodes[code] {
+		return ""
+	}
+	return code
 }
 
 func iptvCountryCodeFromPreset(id string) (string, bool) {
