@@ -263,3 +263,41 @@ func bgClient(timeout time.Duration) *http.Client {
 func ctxWithTimeout(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, d)
 }
+
+// bgAbsURL resolves href against page.
+func bgAbsURL(page, href string) string {
+	base, err := url.Parse(strings.TrimSpace(page))
+	if err != nil {
+		return ""
+	}
+	ref, err := url.Parse(strings.TrimSpace(href))
+	if err != nil {
+		return ""
+	}
+	return base.ResolveReference(ref).String()
+}
+
+// isBGScrapeSource reports whether a preset id is a scraped BG site.
+func isBGScrapeSource(id string) bool {
+	return bgSiteByID(id) != nil
+}
+
+// discoverBGScrapeSource lists channels for one scraped site.
+func discoverBGScrapeSource(ctx context.Context, id string, client *http.Client) (string, error) {
+	profile := bgSiteByID(id)
+	if profile == nil {
+		return "", errNotBGTVPage
+	}
+	return discoverBGTVSiteM3U(ctx, profile, client)
+}
+
+// bgGateRE matches the page a CDN returns instead of a player when the request
+// does not look like a real browser session: an ad-block wall, a bot check, a
+// security interstitial. Recognising it turns "the page has no stream" into the
+// actual reason.
+var bgGateRE = regexp.MustCompile(`(?i)(адблокер|adblock|ad-?blocker|just a moment|checking your browser|cf-browser-verification|security verification|are you a robot|captcha)`)
+
+// looksGated reports whether a body is a gate page rather than a player.
+func looksGated(body []byte) bool {
+	return len(body) > 0 && bgGateRE.Match(body)
+}
