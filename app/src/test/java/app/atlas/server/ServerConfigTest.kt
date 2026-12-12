@@ -208,7 +208,7 @@ class ServerConfigTest {
     }
 
     @Test
-    fun streamHealthSummaryDecodesAndBulgariaPresetExists() {
+    fun streamHealthSummaryDecodes() {
         val raw = """{"running":false,"checked":120,"total":120,"ok_count":85,"geo_count":10,"dead_count":25,"unknown_count":0,"started_at":1765000000,"finished_at":1765000040}"""
         val summary = AtlasJson.decodeFromString(StreamHealthSummary.serializer(), raw)
         assertFalse(summary.running)
@@ -217,16 +217,16 @@ class ServerConfigTest {
         assertEquals(10, summary.geoCount)
         assertEquals(25, summary.deadCount)
         assertTrue(summary.hasResults)
-
-        val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "freetv_bg" }
-        assertTrue(bg != null && !bg.defaultEnabled)
     }
 
     @Test
-    fun bulgarianSourcesAreOptInAndRetiredScraperIsHidden() {
-        val bg = BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == "iptv_org_bg" }
-        assertTrue(bg != null && !bg.defaultEnabled)
-        assertTrue("iptv_org_bg" in VALID_BUILTIN_PLAYLIST_IDS)
+    fun retiredBulgarianPresetsAreGoneAndScraperShipsEnabled() {
+        // The iptv-org BG/CY and Free-TV BG playlists were removed: the scraper is
+        // the only Bulgarian source left.
+        listOf("iptv_org_bg", "iptv_org_cy", "freetv_bg").forEach { id ->
+            assertFalse("$id should no longer be a preset", id in VALID_BUILTIN_PLAYLIST_IDS)
+            assertNull(BUILTIN_PLAYLIST_PRESETS.firstOrNull { it.id == id })
+        }
 
         // The seirsanduk scraper is the only login-free source with BG-only channels, so
         // it ships enabled and is rendered as a toggle like any other preset.
@@ -235,9 +235,9 @@ class ServerConfigTest {
         assertTrue("bgtv_seirsanduk" in VALID_BUILTIN_PLAYLIST_IDS)
         assertTrue("bgtv_seirsanduk" in DEFAULT_ENABLED_BUILTINS)
 
-        val settings = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "iptv_org_bg"))
+        val settings = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "iptv_org_az"))
         val cfg = settings.toExtraSourcesConfig()
-        assertTrue("iptv_org_bg" in cfg.enabledBuiltins)
+        assertTrue("iptv_org_az" in cfg.enabledBuiltins)
         assertFalse("bgtv_seirsanduk" in cfg.enabledBuiltins)
 
         // Fresh installs ship the seirsanduk source to the engine.

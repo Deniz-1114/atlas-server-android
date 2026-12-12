@@ -6307,9 +6307,6 @@ const material3HTML = `<!DOCTYPE html>
       freetv_tr: { title: 'Free-TV · Turkey', sub: 'playlist_turkey.m3u8 — resmi TRT yayınları' },
       freetv_az: { title: 'Free-TV · Azerbaijan', sub: 'playlist_azerbaijan.m3u8 — CBC Sport, AZTV, İctimai TV' },
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
-      iptv_org_cy: { title: 'iptv-org · Cyprus', sub: 'streams/cy.m3u — BRT ve Kıbrıs FTA yayınları' },
-      freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' },
-      iptv_org_bg: { title: 'iptv-org · Bulgaria', sub: 'streams/bg.m3u — ~85 BG channels: BNT, bTV, Nova, Diema, Max Sport…' },
       bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand' }
     };
 
@@ -6661,8 +6658,7 @@ const material3HTML = `<!DOCTYPE html>
       const manualRegions = new Set(cfg.enabled_epg_regions || []);
       const autoRegions = new Set();
       if (enabledSet.has('freetv_az') || enabledSet.has('iptv_org_az')) autoRegions.add('az');
-      if (enabledSet.has('freetv_bg')) autoRegions.add('bg');
-      if (enabledSet.has('iptv_org_cy')) autoRegions.add('cy');
+      if (enabledSet.has('bgtv_seirsanduk')) autoRegions.add('bg');
       const regRow = document.getElementById('esEpgRegionsRow');
       if (regRow) {
         let rHtml = '<span class="atlas-tag ok">TR (Her zaman açık)</span>';

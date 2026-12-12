@@ -100,20 +100,6 @@ var builtinPresets = []ExtraSource{
 		Enabled: false,
 	},
 	{
-		ID:      "iptv_org_cy",
-		Name:    "iptv-org CY",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cy.m3u",
-		Enabled: false,
-	},
-	{
-		ID:      "freetv_bg",
-		Name:    "Free-TV BG",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_bulgaria.m3u8",
-		Enabled: false,
-	},
-	{
 		// Scrapes seirsanduk.online: ~65 Bulgarian channels whose signed HLS URLs are
 		// renewed on demand (see bgtv.go). On by default because it is the only
 		// Bulgarian source that needs no login and covers channels the public
@@ -123,17 +109,6 @@ var builtinPresets = []ExtraSource{
 		Kind:    "scrape",
 		URL:     bgTVUpstream,
 		Enabled: true,
-	},
-	{
-		// iptv-org publishes the widest verified set of Bulgarian FTA streams
-		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
-		// Pairs well with the seirsanduk scraper above: matching channels merge,
-		// so each one gains the other playlist's URL as a backup mirror.
-		ID:      "iptv_org_bg",
-		Name:    "iptv-org BG",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/bg.m3u",
-		Enabled: false,
 	},
 }
 

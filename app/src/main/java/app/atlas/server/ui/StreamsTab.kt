@@ -628,10 +628,7 @@ internal fun StreamsTabContent(
         // 5. Regional & Custom TV Guide (EPG) Sources
         var epgUrlInput by remember { mutableStateOf("") }
         val autoAz = "freetv_az" in settings.enabledBuiltinPlaylists || "iptv_org_az" in settings.enabledBuiltinPlaylists
-        val autoBg = "freetv_bg" in settings.enabledBuiltinPlaylists ||
-            "iptv_org_bg" in settings.enabledBuiltinPlaylists ||
-            "bgtv_seirsanduk" in settings.enabledBuiltinPlaylists
-        val autoCy = "iptv_org_cy" in settings.enabledBuiltinPlaylists
+        val autoBg = "bgtv_seirsanduk" in settings.enabledBuiltinPlaylists
 
         ServerCard {
             Text(
@@ -678,7 +675,9 @@ internal fun StreamsTabContent(
                 listOf(
                     Triple("az", "AZ", autoAz),
                     Triple("bg", "BG", autoBg),
-                    Triple("cy", "CY", autoCy)
+                    // No bundled Cyprus source any more, but the region stays
+                    // selectable by hand for a custom playlist.
+                    Triple("cy", "CY", false)
                 ).forEach { (code, tag, isAuto) ->
                     val manual = code in settings.enabledEpgRegions
                     SelectableChip(

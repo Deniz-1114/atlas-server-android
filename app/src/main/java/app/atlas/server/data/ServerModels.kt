@@ -146,24 +146,6 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
         defaultEnabled = false
     ),
     BuiltinPlaylistPreset(
-        id = "iptv_org_cy",
-        title = "iptv-org · Cyprus",
-        subtitle = "streams/cy.m3u — BRT & Cypriot FTA streams",
-        defaultEnabled = false
-    ),
-    BuiltinPlaylistPreset(
-        id = "freetv_bg",
-        title = "Free-TV · Bulgaria",
-        subtitle = "playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1",
-        defaultEnabled = false
-    ),
-    BuiltinPlaylistPreset(
-        id = "iptv_org_bg",
-        title = "iptv-org · Bulgaria",
-        subtitle = "streams/bg.m3u — ~85 BG channels: bTV, Nova, Diema, Max Sport…",
-        defaultEnabled = false
-    ),
-    BuiltinPlaylistPreset(
         id = "bgtv_seirsanduk",
         title = "BG Live TV · Seirsanduk",
         subtitle = "seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand",
