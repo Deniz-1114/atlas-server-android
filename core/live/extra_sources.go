@@ -127,6 +127,8 @@ func DefaultExtraSourcesConfig() ExtraSourcesConfig {
 			enabled = append(enabled, p.ID)
 		}
 	}
+	// iptv-org country presets all start disabled: there are ~200 of them and the
+	// app's country picker is where they get turned on.
 	return ExtraSourcesConfig{
 		IncludeNewChannels: true,
 		EnabledBuiltins:    enabled,
@@ -430,9 +432,12 @@ func cloneExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
 }
 
 func sanitizeExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
-	validBuiltins := make(map[string]bool, len(builtinPresets))
+	validBuiltins := make(map[string]bool, len(builtinPresets)+len(iptvCountryCodes))
 	for _, p := range builtinPresets {
 		validBuiltins[p.ID] = true
+	}
+	for code := range iptvCountryCodes {
+		validBuiltins[IptvCountryPresetID(code)] = true
 	}
 
 	seenBuiltin := make(map[string]bool)
@@ -1005,12 +1010,22 @@ func mergeConfiguredExtraSources(ctx context.Context, base []Channel, forceRefre
 		enabledBuiltinSet[id] = true
 	}
 
-	ordered := make([]ExtraSource, 0, len(builtinPresets)+len(cfg.CustomSources))
+	ordered := make([]ExtraSource, 0, len(builtinPresets)+len(cfg.EnabledBuiltins)+len(cfg.CustomSources))
 	for _, p := range builtinPresets {
 		cp := p
 		cp.Enabled = enabledBuiltinSet[p.ID]
 		ordered = append(ordered, cp)
 	}
+	// Enabled iptv-org country presets, in the order they were enabled. Only the
+	// ones the engine knows about can appear here: sanitizeExtraConfig dropped
+	// the rest.
+	var countrySrcs []ExtraSource
+	for _, id := range cfg.EnabledBuiltins {
+		if isIptvCountryPreset(id) {
+			countrySrcs = append(countrySrcs, IptvCountrySource(id))
+		}
+	}
+	ordered = append(ordered, countrySrcs...)
 	ordered = append(ordered, cfg.CustomSources...)
 
 	type fetchedPayload struct {

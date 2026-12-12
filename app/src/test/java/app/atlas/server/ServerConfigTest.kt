@@ -9,6 +9,11 @@ import app.atlas.server.data.CustomM3USource
 import app.atlas.server.data.DEFAULT_ENABLED_BUILTINS
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.ExtraSourcesConfig
+import app.atlas.server.data.IPTV_COUNTRIES
+import app.atlas.server.data.IPTV_COUNTRY_BY_CODE
+import app.atlas.server.data.IPTV_COUNTRY_GROUPS
+import app.atlas.server.data.IPTV_COUNTRY_PRESET_IDS
+import app.atlas.server.data.iptvCountryFromPresetId
 import app.atlas.server.data.GuardDecision
 import app.atlas.server.data.GuardPauseReason
 import app.atlas.server.data.LogFilterCategory
@@ -251,6 +256,47 @@ class ServerConfigTest {
         val legacy = ServerSettings(enabledBuiltinPlaylists = listOf("freetv_tr", "bgtv_seirsanduk"))
         assertTrue("bgtv_seirsanduk" in legacy.toExtraSourcesConfig().enabledBuiltins)
         assertTrue("freetv_tr" in legacy.toExtraSourcesConfig().enabledBuiltins)
+    }
+
+    @Test
+    fun iptvCountryCatalogIsCompleteAndAddressable() {
+        // ~200 countries are what the picker promises; a silently truncated list
+        // would look like iptv-org simply has no channels for the missing ones.
+        assertTrue(IPTV_COUNTRIES.size >= 190)
+        assertEquals(IPTV_COUNTRIES.size, IPTV_COUNTRY_GROUPS.sumOf { it.countries.size })
+        assertEquals(IPTV_COUNTRIES.size, IPTV_COUNTRY_PRESET_IDS.size)
+        assertEquals(IPTV_COUNTRIES.size, IPTV_COUNTRY_BY_CODE.size)
+
+        // Every code is the two-letter form the Go side accepts, and every
+        // group is a real region we render as a section.
+        val validGroupTitles = setOf("Avrupa", "Asya", "Afrika", "Amerika", "Okyanusya")
+        IPTV_COUNTRY_GROUPS.forEach { group ->
+            assertTrue("unexpected group ${group.title}", group.title in validGroupTitles)
+            assertTrue(group.countries.isNotEmpty())
+        }
+        IPTV_COUNTRIES.forEach { c ->
+            assertEquals(2, c.code.length)
+            assertTrue(c.code.all { it in 'a'..'z' })
+            assertEquals("iptv_" + c.code, c.presetId)
+            assertTrue(c.name.isNotBlank())
+            assertEquals(c, iptvCountryFromPresetId(c.presetId))
+        }
+        // Countries that used to be their own switches are still reachable here.
+        listOf("bg", "cy", "tr", "az").forEach { code ->
+            val c = IPTV_COUNTRY_BY_CODE[code]
+            assertTrue("missing $code", c != null)
+            assertTrue(c!!.presetId in IPTV_COUNTRY_PRESET_IDS)
+        }
+        // Nothing gets merged into the presets the FTA card renders.
+        assertFalse(IPTV_COUNTRY_PRESET_IDS.any { it in VALID_BUILTIN_PLAYLIST_IDS })
+        assertFalse(DEFAULT_ENABLED_BUILTINS.any { it in IPTV_COUNTRY_PRESET_IDS })
+    }
+
+    @Test
+    fun iptvCountryPresetIdIsNotResolvedFromArbitraryIds() {
+        assertNull(iptvCountryFromPresetId("iptv_zz"))
+        assertNull(iptvCountryFromPresetId("bgtv_seirsanduk"))
+        assertNull(iptvCountryFromPresetId("iptv_bg_extra"))
     }
 
     @Test

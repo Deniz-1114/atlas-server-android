@@ -6302,6 +6302,21 @@ const material3HTML = `<!DOCTYPE html>
     let liveChannelHealth = {};
     let liveHealthPollTimer = null;
 
+    // Country presets are not listed as rows here: there are ~200 of them and the
+    // app has a picker of its own. They stay in enabled_builtins, so this only
+    // supplies a readable name for anything that renders one.
+    function presetMeta(p) {
+      const id = p.id || '';
+      if (id.indexOf('iptv_') === 0 && id.length === 7) {
+        const code = id.slice(5);
+        return {
+          title: 'Uluslararası · ' + code.toUpperCase(),
+          sub: 'iptv-org streams/' + code + '.m3u'
+        };
+      }
+      return PRESET_META[id] || { title: p.name || id, sub: p.url || '' };
+    }
+
     const PRESET_META = {
       iptv_org_tr: { title: 'iptv-org · Turkey', sub: 'streams/tr.m3u — açık Türkçe FTA yayınları ve yedekler' },
       freetv_tr: { title: 'Free-TV · Turkey', sub: 'playlist_turkey.m3u8 — resmi TRT yayınları' },
@@ -6580,8 +6595,9 @@ const material3HTML = `<!DOCTYPE html>
 
       const enabledSet = new Set(cfg.enabled_builtins || []);
       const bEl = document.getElementById('esBuiltinsList');
-      bEl.innerHTML = presets.map(p => {
-        const meta = PRESET_META[p.id] || { title: p.name || p.id, sub: p.url || '' };
+      const visiblePresets = presets.filter(p => !(String(p.id || '').indexOf('iptv_') === 0 && String(p.id || '').length === 7));
+      bEl.innerHTML = visiblePresets.map(p => {
+        const meta = presetMeta(p);
         const on = enabledSet.has(p.id);
         const badge = on ? formatSourceResultBadge(resultsById[p.id]) : '';
         return '<div class="atlas-src-row">' +

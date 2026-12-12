@@ -544,7 +544,11 @@ data class ServerSettings(
         // known to the embedded engine. Unknown/stale ids are dropped so they cannot
         // leave an invisible, always-on source behind.
         enabledBuiltins = enabledBuiltinPlaylists
-            .filter { it in VALID_BUILTIN_PLAYLIST_IDS || it in SERVER_ONLY_BUILTIN_IDS }
+            .filter {
+                it in VALID_BUILTIN_PLAYLIST_IDS ||
+                    it in IPTV_COUNTRY_PRESET_IDS ||
+                    it in SERVER_ONLY_BUILTIN_IDS
+            }
             .distinct(),
         customSources = customM3USources,
         enabledEpgRegions = enabledEpgRegions,

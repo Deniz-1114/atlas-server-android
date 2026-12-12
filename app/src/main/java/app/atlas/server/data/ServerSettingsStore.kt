@@ -65,7 +65,9 @@ class ServerSettingsStore(private val context: Context) {
 
         private val VALID_THEMES = setOf("dark", "light")
         private val VALID_PALETTES = setOf("coral", "ocean", "forest", "violet")
-        private val VALID_BUILTIN_IDS = VALID_BUILTIN_PLAYLIST_IDS
+        // Country presets are not rows in the FTA card; they are the iptv-org
+        // country list, so they are valid ids without being renderable presets.
+        private val VALID_BUILTIN_IDS = VALID_BUILTIN_PLAYLIST_IDS + IPTV_COUNTRY_PRESET_IDS
 
         private val stringListSerializer = ListSerializer(String.serializer())
         private val customListSerializer = ListSerializer(CustomM3USource.serializer())
