@@ -117,10 +117,8 @@ func EffectiveEPGRegions(cfg ExtraSourcesConfig) []string {
 		switch pid {
 		case "freetv_az", "iptv_org_az":
 			active["az"] = true
-		case "freetv_bg", "iptv_org_bg", bgTVScraperID:
+		case bgTVScraperID:
 			active["bg"] = true
-		case "iptv_org_cy":
-			active["cy"] = true
 		}
 	}
 	out := make([]string, 0, len(active))

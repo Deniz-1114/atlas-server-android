@@ -100,20 +100,6 @@ var builtinPresets = []ExtraSource{
 		Enabled: false,
 	},
 	{
-		ID:      "iptv_org_cy",
-		Name:    "iptv-org CY",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/cy.m3u",
-		Enabled: false,
-	},
-	{
-		ID:      "freetv_bg",
-		Name:    "Free-TV BG",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_bulgaria.m3u8",
-		Enabled: false,
-	},
-	{
 		// Scrapes seirsanduk.online: ~65 Bulgarian channels whose signed HLS URLs are
 		// renewed on demand (see bgtv.go). On by default because it is the only
 		// Bulgarian source that needs no login and covers channels the public
@@ -123,17 +109,6 @@ var builtinPresets = []ExtraSource{
 		Kind:    "scrape",
 		URL:     bgTVUpstream,
 		Enabled: true,
-	},
-	{
-		// iptv-org publishes the widest verified set of Bulgarian FTA streams
-		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
-		// Pairs well with the seirsanduk scraper above: matching channels merge,
-		// so each one gains the other playlist's URL as a backup mirror.
-		ID:      "iptv_org_bg",
-		Name:    "iptv-org BG",
-		Kind:    "builtin",
-		URL:     "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/bg.m3u",
-		Enabled: false,
 	},
 }
 
@@ -152,6 +127,8 @@ func DefaultExtraSourcesConfig() ExtraSourcesConfig {
 			enabled = append(enabled, p.ID)
 		}
 	}
+	// iptv-org country presets all start disabled: there are ~200 of them and the
+	// app's country picker is where they get turned on.
 	return ExtraSourcesConfig{
 		IncludeNewChannels: true,
 		EnabledBuiltins:    enabled,
@@ -455,9 +432,12 @@ func cloneExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
 }
 
 func sanitizeExtraConfig(cfg ExtraSourcesConfig) ExtraSourcesConfig {
-	validBuiltins := make(map[string]bool, len(builtinPresets))
+	validBuiltins := make(map[string]bool, len(builtinPresets)+len(iptvCountryCodes))
 	for _, p := range builtinPresets {
 		validBuiltins[p.ID] = true
+	}
+	for code := range iptvCountryCodes {
+		validBuiltins[IptvCountryPresetID(code)] = true
 	}
 
 	seenBuiltin := make(map[string]bool)
@@ -631,6 +611,14 @@ func isFilteredBuiltinProxy(rawURL string) bool {
 	return strings.Contains(low, "vavoo.to") || strings.Contains(low, "vavoo-iptv")
 }
 
+// countryGroupLabel is how a country's channels are grouped in the catalog.
+func countryGroupLabel(code string) string {
+	if name, ok := iptvCountryNames[code]; ok {
+		return name
+	}
+	return strings.ToUpper(code)
+}
+
 func isGenericGroup(g string) bool {
 	low := strings.ToLower(strings.TrimSpace(g))
 	return low == "" ||
@@ -752,7 +740,14 @@ func parseExtraM3UEntries(content string) []parsedExtraEntry {
 // MergeExtraM3U merges streams from an extra M3U playlist into a copy of base channels.
 // Matching channels receive additional deduplicated NamedSources; unmatched channels are
 // appended when includeNew is true.
-func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filterBuiltinProxies bool) ([]Channel, int, int, int) {
+func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filterBuiltinProxies bool, countryCodes ...string) ([]Channel, int, int, int) {
+	// countryCode is optional: when a playlist is one known iptv-org country we
+	// can label its channels with the right language and group instead of the
+	// Turkish defaults that free-to-air imports otherwise inherit.
+	countryCode := ""
+	if len(countryCodes) > 0 {
+		countryCode = strings.ToLower(strings.TrimSpace(countryCodes[0]))
+	}
 	out := make([]Channel, len(base))
 	for i, ch := range base {
 		cp := ch
@@ -885,7 +880,11 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 		group := strings.TrimSpace(e.group)
 		cleanGroup := CleanGroupName(group)
 		if isGenericGroup(group) {
-			group = "Ekstra · " + sourceLabel
+			if countryCode != "" {
+				group = "Uluslararası · " + countryGroupLabel(countryCode)
+			} else {
+				group = "Ekstra · " + sourceLabel
+			}
 			cleanGroup = group
 		}
 
@@ -899,6 +898,15 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			logo = DefaultLogo
 		}
 
+		lang := e.lang
+		// parseExtraM3UEntries defaults tvg-lang to "tr", and iptv-org country
+		// playlists carry no tvg-lang at all, so an imported German channel would
+		// otherwise be filed as Turkish. A playlist that is one country's list
+		// states the language better than the absent tag does.
+		if countryCode != "" {
+			lang = countryCode
+		}
+
 		newCh := Channel{
 			ID:         chID,
 			Key:        CleanKey(strings.TrimPrefix(chID, "tv:")),
@@ -906,7 +914,7 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 			Group:      group,
 			CleanGroup: cleanGroup,
 			Logo:       logo,
-			Lang:       e.lang,
+			Lang:       lang,
 			StreamURL:  validURLs[0],
 			IsSport:    reSportText.MatchString(group + " " + displayName + " " + chID),
 		}
@@ -941,8 +949,8 @@ func MergeExtraM3U(base []Channel, label, rawM3U string, includeNew bool, filter
 }
 
 func fetchExtraSourceContent(ctx context.Context, src ExtraSource, dataDir string, forceRefresh bool) (string, bool, error) {
-	if src.Kind == "scrape" && src.ID == bgTVScraperID {
-		content, err := discoverBGTVM3U(ctx, &http.Client{Timeout: bgTVFetchTimeout})
+	if src.Kind == "scrape" && isBGScrapeSource(src.ID) {
+		content, err := discoverBGScrapeSource(ctx, src.ID, &http.Client{Timeout: bgTVFetchTimeout})
 		return content, false, err
 	}
 	if src.Kind == "file" {
@@ -1030,12 +1038,22 @@ func mergeConfiguredExtraSources(ctx context.Context, base []Channel, forceRefre
 		enabledBuiltinSet[id] = true
 	}
 
-	ordered := make([]ExtraSource, 0, len(builtinPresets)+len(cfg.CustomSources))
+	ordered := make([]ExtraSource, 0, len(builtinPresets)+len(cfg.EnabledBuiltins)+len(cfg.CustomSources))
 	for _, p := range builtinPresets {
 		cp := p
 		cp.Enabled = enabledBuiltinSet[p.ID]
 		ordered = append(ordered, cp)
 	}
+	// Enabled iptv-org country presets, in the order they were enabled. Only the
+	// ones the engine knows about can appear here: sanitizeExtraConfig dropped
+	// the rest.
+	var countrySrcs []ExtraSource
+	for _, id := range cfg.EnabledBuiltins {
+		if isIptvCountryPreset(id) {
+			countrySrcs = append(countrySrcs, IptvCountrySource(id))
+		}
+	}
+	ordered = append(ordered, countrySrcs...)
 	ordered = append(ordered, cfg.CustomSources...)
 
 	type fetchedPayload struct {
@@ -1092,12 +1110,15 @@ func mergeConfiguredExtraSources(ctx context.Context, base []Channel, forceRefre
 			continue
 		}
 
+		// A country preset is one iptv-org country playlist, so the merge knows
+		// which language and group its channels belong to.
 		next, bakAdded, chAdded, totalEntries := MergeExtraM3U(
 			merged,
 			src.Name,
 			p.content,
 			cfg.IncludeNewChannels,
 			src.Kind == "builtin",
+			iptvCountryCodeOf(src.ID),
 		)
 		merged = next
 		res.BackupsAdded = bakAdded

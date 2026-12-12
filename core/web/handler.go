@@ -1223,6 +1223,18 @@ func (h *Handler) HandleLiveStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.proxy.ServeLiveStreamResult(w, r, res); err != nil {
+		// A scraped channel's signed URL can die before the server thinks it
+		// has: re-resolve it once and retry before reporting the failure. The
+		// headers are only written when a candidate actually fails, so nothing
+		// has reached the client yet.
+		if fresh, ok := live.RefreshScrapedChannelStream(r.Context(), res.Primary.URL); ok && fresh != nil && fresh.URL != "" {
+			retry := &providers.StreamResult{Primary: *fresh, Alternates: res.Alternates}
+			if retryErr := h.proxy.ServeLiveStreamResult(w, r, retry); retryErr == nil {
+				return
+			} else {
+				err = retryErr
+			}
+		}
 		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
 }
@@ -6290,14 +6302,26 @@ const material3HTML = `<!DOCTYPE html>
     let liveChannelHealth = {};
     let liveHealthPollTimer = null;
 
+    // Country presets are not listed as rows here: there are ~200 of them and the
+    // app has a picker of its own. They stay in enabled_builtins, so this only
+    // supplies a readable name for anything that renders one.
+    function presetMeta(p) {
+      const id = p.id || '';
+      if (id.indexOf('iptv_') === 0 && id.length === 7) {
+        const code = id.slice(5);
+        return {
+          title: 'Uluslararası · ' + code.toUpperCase(),
+          sub: 'iptv-org streams/' + code + '.m3u'
+        };
+      }
+      return PRESET_META[id] || { title: p.name || id, sub: p.url || '' };
+    }
+
     const PRESET_META = {
       iptv_org_tr: { title: 'iptv-org · Turkey', sub: 'streams/tr.m3u — açık Türkçe FTA yayınları ve yedekler' },
       freetv_tr: { title: 'Free-TV · Turkey', sub: 'playlist_turkey.m3u8 — resmi TRT yayınları' },
       freetv_az: { title: 'Free-TV · Azerbaijan', sub: 'playlist_azerbaijan.m3u8 — CBC Sport, AZTV, İctimai TV' },
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
-      iptv_org_cy: { title: 'iptv-org · Cyprus', sub: 'streams/cy.m3u — BRT ve Kıbrıs FTA yayınları' },
-      freetv_bg: { title: 'Free-TV · Bulgaria', sub: 'playlist_bulgaria.m3u8 — BNT 1–4, City TV, Euronews BG, TV1' },
-      iptv_org_bg: { title: 'iptv-org · Bulgaria', sub: 'streams/bg.m3u — ~85 BG channels: BNT, bTV, Nova, Diema, Max Sport…' },
       bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand' }
     };
 
@@ -6571,8 +6595,9 @@ const material3HTML = `<!DOCTYPE html>
 
       const enabledSet = new Set(cfg.enabled_builtins || []);
       const bEl = document.getElementById('esBuiltinsList');
-      bEl.innerHTML = presets.map(p => {
-        const meta = PRESET_META[p.id] || { title: p.name || p.id, sub: p.url || '' };
+      const visiblePresets = presets.filter(p => !(String(p.id || '').indexOf('iptv_') === 0 && String(p.id || '').length === 7));
+      bEl.innerHTML = visiblePresets.map(p => {
+        const meta = presetMeta(p);
         const on = enabledSet.has(p.id);
         const badge = on ? formatSourceResultBadge(resultsById[p.id]) : '';
         return '<div class="atlas-src-row">' +
@@ -6649,8 +6674,7 @@ const material3HTML = `<!DOCTYPE html>
       const manualRegions = new Set(cfg.enabled_epg_regions || []);
       const autoRegions = new Set();
       if (enabledSet.has('freetv_az') || enabledSet.has('iptv_org_az')) autoRegions.add('az');
-      if (enabledSet.has('freetv_bg')) autoRegions.add('bg');
-      if (enabledSet.has('iptv_org_cy')) autoRegions.add('cy');
+      if (enabledSet.has('bgtv_seirsanduk')) autoRegions.add('bg');
       const regRow = document.getElementById('esEpgRegionsRow');
       if (regRow) {
         let rHtml = '<span class="atlas-tag ok">TR (Her zaman açık)</span>';

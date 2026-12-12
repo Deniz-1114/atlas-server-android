@@ -86,7 +86,7 @@ func TestRegionalEPGNormalizationAndEffectiveRegions(t *testing.T) {
 	}
 
 	cfg := ExtraSourcesConfig{
-		EnabledBuiltins:   []string{"iptv_org_tr", "freetv_bg"},
+		EnabledBuiltins:   []string{"iptv_org_tr", bgTVScraperID},
 		EnabledEPGRegions: []string{"cy"},
 	}
 	regions := EffectiveEPGRegions(cfg)
@@ -170,7 +170,7 @@ func TestBackupExportImportAndTraversalGuard(t *testing.T) {
 	}
 	if err := SetExtraSourcesConfig(ExtraSourcesConfig{
 		IncludeNewChannels: false,
-		EnabledBuiltins:    []string{"freetv_tr", "freetv_bg"},
+		EnabledBuiltins:    []string{"freetv_tr", bgTVScraperID},
 		CustomSources:      []ExtraSource{savedSrc},
 		EnabledEPGRegions:  []string{"cy"},
 		CustomEPGURLs:      []string{"https://example.com/custom.xml.gz"},
