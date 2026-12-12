@@ -125,21 +125,6 @@ var builtinPresets = []ExtraSource{
 		Enabled: true,
 	},
 	{
-		// Same CMS as seirsanduk (see bgtv_sites.go): ~82 BG channels whose
-		// signed HLS URLs are fetched from the player page at playback time.
-		// Running both gives every shared channel a second, independently
-		// signed stream, which is the real fix for one site's channel mapping
-		// being wrong: a mismatch on one still plays from the other.
-		ID:      gledaiTVScraperID,
-		Name:    "BG Live TV · GledaiTV",
-		Kind:    "scrape",
-		URL:     gledaiTVUpstream,
-		// On by default: the site is the second independent BG source. Its
-		// channels use one of two players and which one works varies, so the
-		// resolver walks the players the channel page embeds (see bgtv.go).
-		Enabled: true,
-	},
-	{
 		// iptv-org publishes the widest verified set of Bulgarian FTA streams
 		// (~85 entries: BNT 1–4, bTV family, Nova, Diema, Max Sport, Kino Nova…).
 		// Pairs well with the seirsanduk scraper above: matching channels merge,
@@ -269,9 +254,6 @@ func SetDataDir(dir string) {
 	}
 	_ = os.MkdirAll(filepath.Join(clean, "m3u"), 0755)
 	_ = os.MkdirAll(filepath.Join(clean, "m3u_cache"), 0755)
-	// Captured player manifests survive a restart, so a channel that needed a
-	// person to capture it keeps playing until the URL expires.
-	SetCaptureStorePath(clean)
 
 	extraMu.Lock()
 	extraDir = clean

@@ -117,7 +117,7 @@ func EffectiveEPGRegions(cfg ExtraSourcesConfig) []string {
 		switch pid {
 		case "freetv_az", "iptv_org_az":
 			active["az"] = true
-		case "freetv_bg", "iptv_org_bg", bgTVScraperID, gledaiTVScraperID:
+		case "freetv_bg", "iptv_org_bg", bgTVScraperID:
 			active["bg"] = true
 		case "iptv_org_cy":
 			active["cy"] = true

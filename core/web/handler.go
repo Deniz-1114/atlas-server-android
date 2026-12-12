@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -139,14 +138,6 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveChannels(w, r)
 	case path == "/live/sources" && r.Method == http.MethodGet:
 		h.handleLiveSources(w, r)
-	case path == "/live/diagnose" && r.Method == http.MethodGet:
-		h.handleLiveDiagnose(w, r)
-	case path == "/live/capture" && r.Method == http.MethodGet:
-		h.handleLiveCapturePage(w, r)
-	case path == "/live/capture" && r.Method == http.MethodPost:
-		h.handleLiveCaptureSubmit(w, r)
-	case path == "/live/capture/proxy" && r.Method == http.MethodGet:
-		h.handleLiveCaptureProxy(w, r)
 	case path == "/live/epg" && r.Method == http.MethodGet:
 		h.handleLiveEPG(w, r)
 	case path == "/live/extra-sources" && r.Method == http.MethodGet:
@@ -740,133 +731,6 @@ func (h *Handler) handleLiveSources(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"channel": ch,
 		"sources": sources,
-	})
-}
-
-// handleLiveDiagnose reports what the server actually did when resolving one
-// channel (/live/diagnose?id=...). A 502 on /live/stream says a stream could not
-// be resolved; this says which page was fetched, which players were tried and
-// what each of them answered, which is the difference between "the site changed"
-// and "we asked the wrong page".
-func (h *Handler) handleLiveDiagnose(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	if id == "" {
-		http.Error(w, `{"error":"missing id parameter"}`, http.StatusBadRequest)
-		return
-	}
-	ch, sources := h.getLiveManager().DiscoverChannelSources(r.Context(), id)
-	// The channel's catalog URL is what the scraper needs; the id on its own is
-	// not enough to know which page to fetch.
-	scraped := map[string]any{"scraped": false}
-	if ch != nil && ch.StreamURL != "" {
-		scraped = live.DiagnoseScrapedChannel(r.Context(), ch.StreamURL)
-	}
-	resp := map[string]any{
-		"status":  "ok",
-		"channel": ch,
-		"sources": sources,
-		"scraped": scraped,
-		// Where the person can run the player themselves if the server could
-		// not: /live/capture?id=<id>&player=<url>.
-		"capture_url":    "/live/capture?id=" + url.QueryEscape(id),
-		"capture_player": live.PlayerURLForChannel(id),
-		"browser_available": live.BrowserAvailable(),
-	}
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// handleLiveCapturePage serves the page that runs a player in the person's own
-// browser and posts the manifest it fetched back to the server
-// (/api/live/capture?id=<channel>&player=<url>).
-//
-// This exists because one class of player cannot be resolved server-side: the
-// embed gates itself on a check only a real browser passes. The person's browser
-// passes it by existing, so the page loads the player, watches the network, and
-// hands the signed URL back.
-func (h *Handler) handleLiveCapturePage(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	player := strings.TrimSpace(r.URL.Query().Get("player"))
-	if id == "" {
-		http.Error(w, "missing id parameter", http.StatusBadRequest)
-		return
-	}
-	// No player was named: use the one the channel defaults to.
-	if player == "" {
-		player = live.PlayerURLForChannel(id)
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	page := strings.NewReplacer(
-		"{{CHANNEL}}", html.EscapeString(id),
-		"{{PLAYER}}", html.EscapeString(player),
-	).Replace(liveCaptureHTML)
-	_, _ = io.WriteString(w, page)
-}
-
-// handleLiveCaptureProxy serves one of our scraped player pages through the
-// server, for the capture page.
-//
-// Why a proxy and not just an <iframe>: these players put a device-block overlay
-// over the video on phones ("rotate your device", "open on desktop") and often
-// refuse to be framed at all. Served same-origin into the capture page the
-// overlay is still there but the player is ours to inspect; more importantly the
-// capture page can read the frame's resource timings, which a cross-origin
-// iframe forbids. Only same-site player hosts are proxied.
-func (h *Handler) handleLiveCaptureProxy(w http.ResponseWriter, r *http.Request) {
-	target := strings.TrimSpace(r.URL.Query().Get("u"))
-	if target == "" {
-		http.Error(w, "missing u parameter", http.StatusBadRequest)
-		return
-	}
-	profile := live.BGProfileForURL(target)
-	if profile == nil || !live.BGSameSite(profile, target) {
-		http.Error(w, "not a player of a supported site", http.StatusForbidden)
-		return
-	}
-	body, err := live.BGFetchPlayerPage(r.Context(), profile, target)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	// Same-origin framing of our own page.
-	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	_, _ = w.Write(body)
-}
-
-// handleLiveCaptureSubmit stores a manifest captured by the page above.
-func (h *Handler) handleLiveCaptureSubmit(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
-	var body struct {
-		Channel string `json:"channel"`
-		Player  string `json:"player"`
-		Stream  string `json:"stream"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, "invalid body", http.StatusBadRequest)
-		return
-	}
-	channel := strings.TrimSpace(body.Channel)
-	stream := strings.TrimSpace(body.Stream)
-	if channel == "" || stream == "" {
-		writeJSONError(w, "channel and stream are required", http.StatusBadRequest)
-		return
-	}
-	site, channelID, ok := live.SplitScrapedChannelID(channel)
-	if !ok {
-		writeJSONError(w, "not a scraped channel id: "+channel, http.StatusBadRequest)
-		return
-	}
-	entry := live.StoreCapturedStream(site, channelID, body.Player, stream, 2*time.Hour)
-	if entry.URL == "" {
-		writeJSONError(w, "that stream address has already expired — capture it again", http.StatusBadRequest)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":     "ok",
-		"channel":    channel,
-		"expires_at": entry.ExpiresAt,
-		"stream":     entry.URL,
 	})
 }
 

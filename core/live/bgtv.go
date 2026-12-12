@@ -138,18 +138,10 @@ func parseBGTVSiteList(body []byte, profile *bgSiteProfile) string {
 	out.WriteString("#EXTM3U\n")
 	seen := make(map[string]bool)
 	for _, match := range profile.AnchorRE.FindAllSubmatch(body, -1) {
-		// A profile either captures (href, inner) or (id, slug, inner).
-		var slug, channelID, inner string
-		if profile.PrefixID && len(match) >= 4 {
-			channelID = strings.TrimSpace(string(match[1]))
-			slug = strings.TrimSpace(string(match[2]))
-			inner = string(match[3])
-			if channelID != "" && slug != "" {
-				// The numeric id is what the site actually resolves; keep both.
-				slug = channelID + "-" + slug
-			}
-		} else if len(match) >= 4 {
-			// The seirsanduk pattern captures the slug in group 2 and the HTML in 3.
+		// The pattern captures (href, slug, inner).
+		var slug, inner string
+		if len(match) >= 4 {
+			// The slug is group 2 and the link HTML group 3.
 			slug = strings.TrimSpace(string(match[2]))
 			inner = string(match[3])
 		} else if len(match) >= 3 {
@@ -317,18 +309,14 @@ func resolveBGTVStream(ctx context.Context, client *http.Client, pageURL string,
 	return streamURL, nil
 }
 
-// RefreshScrapedChannelStream re-resolves a catalog URL that points at one of
-// our scraped channel pages, ignoring any cached signed URL, and reports the new
-// stream source. It returns nil,false for a URL that is not one of ours, so a
-// caller can use it as a "was this our channel?" test.
+// RefreshScrapedChannelStream re-resolves a catalog URL that points at one of our
+// scraped channel pages, ignoring the cached signed URL, and returns the new
+// stream source. It reports false for a URL that is not one of ours.
 //
 // A signed URL can die before its own expiry says it should (the CDN drops a
-// session, a channel moves behind another player). Without this a playback
-// failure is sticky for the lifetime of the cached entry.
+// session, a channel moves behind another player), and without this a playback
+// failure sticks for the lifetime of the cached entry.
 func RefreshScrapedChannelStream(ctx context.Context, rawURL string) (*providers.StreamSource, bool) {
-	if !isBGPage(rawURL) {
-		return nil, false
-	}
 	profile := bgSiteForURL(rawURL)
 	if profile == nil {
 		return nil, false
@@ -346,99 +334,6 @@ func RefreshScrapedChannelStream(ctx context.Context, rawURL string) (*providers
 	}, true
 }
 
-// DiagnoseScrapedChannel reports, step by step, what resolving a catalog URL
-// does: the page fetched, whether the page itself carried the stream, which
-// players were tried and what each answered. It is the server's own account of a
-// 502, so a channel that fails can be told apart from a channel that changed.
-func DiagnoseScrapedChannel(ctx context.Context, rawURL string) map[string]any {
-	out := map[string]any{"scraped": false}
-	profile := bgSiteForURL(rawURL)
-	if profile == nil {
-		return out
-	}
-	slug, ok := profile.slugFromPageURL(rawURL)
-	if !ok {
-		return out
-	}
-	out["scraped"] = true
-	out["site"] = profile.ID
-	out["channel_id"] = slug
-	if profile.PrefixID {
-		if num, _, ok := splitBGChannelID(slug); !ok || num == "" {
-			out["page_error"] = "the stored channel id carries no site id; the channel list needs a reload"
-			return out
-		}
-	}
-
-	pageURL := profile.pageURL(slug)
-	out["page"] = pageURL
-	body, err := fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, profile.headersFor(pageURL), pageURL)
-	if err != nil {
-		out["page_error"] = err.Error()
-		return out
-	}
-	out["page_bytes"] = len(body)
-	if u, err := firstBGTVStreamInPage(body, pageURL); err == nil {
-		out["stream_from_page"] = u
-		out["result"] = "the channel page carries the stream"
-		return out
-	}
-
-	out["browser"] = bgBrowserPath()
-	gated := false
-	tried := make([]map[string]string, 0, 4)
-	players := profile.playerCandidatesFromPage(body, pageURL, slug)
-	out["player_candidates"] = players
-	for _, player := range players {
-		entry := map[string]string{"player": player}
-		pbody, err := fetchBGTVWithHeaders(ctx, &http.Client{Timeout: bgTVFetchTimeout}, profile.headersWithReferer(player, pageURL), player)
-		if err != nil {
-			entry["error"] = err.Error()
-			tried = append(tried, entry)
-			continue
-		}
-		if u, err := firstBGTVStreamInPage(pbody, player); err == nil {
-			entry["stream"] = u
-			tried = append(tried, entry)
-			out["players"] = tried
-			out["result"] = "resolved from a player"
-			return out
-		}
-		entry["player_bytes"] = strconv.Itoa(len(pbody))
-		if looksGated(pbody) {
-			// The CDN answered with its bot/ad-block wall. No header, no cookie
-			// and no retry fixes that from a server: only a real browser passes
-			// it, which is what the capture page runs.
-			entry["error"] = "the player host answered with a bot/ad-block gate, not a player"
-			gated = true
-			continue
-		}
-		entry["error"] = "no HLS URL in the player page"
-		tried = append(tried, entry)
-	}
-	out["players"] = tried
-	out["endpoints"] = profile.playerEndpointsFromPage(body, pageURL)
-	for _, player := range players {
-		urls, err := bgPlayerBrowser(ctx, player)
-		if err != nil {
-			out["browser_error"] = err.Error()
-			break
-		}
-		if len(urls) > 0 {
-			out["browser_stream"] = urls[0]
-			out["result"] = "resolved by running the player in a browser"
-			return out
-		}
-	}
-	if gated {
-		out["gated"] = true
-		out["result"] = "the player host gates server requests; capture it in a browser (/live/capture)"
-	} else {
-		out["result"] = "no player produced a stream"
-	}
-	return out
-}
-
 // scrapeBGTVStream keeps the seirsanduk entry point for callers that still
 // pass a bare slug.
 func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (string, error) {
@@ -449,95 +344,25 @@ func scrapeBGTVStream(ctx context.Context, client *http.Client, slug string) (st
 }
 
 // scrapeBGTVStreamFor reads a site's player page and pulls the stream URL out of
-// it. On most of these sites the channel page itself carries the stream: the
-// page writes the player configuration inline, so fetching the channel page and
-// scraping it is enough. When it does not, the players the page embeds are tried
-// one by one.
+// it. The player page is the only place the signed HLS URL lives; the channel
+// page is just links.
 func scrapeBGTVStreamFor(ctx context.Context, client *http.Client, profile *bgSiteProfile, slug string) (string, error) {
-	// 0. A manifest a browser captured for this channel. Nothing server-side can
-	// beat a URL that a real browser already fetched and that has not expired.
-	if captured := lookupCapturedStream(profile.ID, slug); captured != "" {
-		return captured, nil
+	target := profile.playerURL(slug)
+	if target == "" {
+		return "", fmt.Errorf("%s channel %q: no player page for this site", profile.ID, slug)
 	}
-
-	// 1. A site with a fixed PlayerPath resolves straight to the player.
-	if target := profile.playerURL(slug); target != "" {
-		body, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(target), target)
-		if err != nil {
-			return "", err
-		}
-		u, err := firstBGTVStreamInPage(body, target)
-		if err != nil {
-			return "", fmt.Errorf("%s channel %q: %w", profile.ID, slug, err)
-		}
-		return u, nil
-	}
-
-	// 2. The channel page. Which player carries a channel varies per channel on
-	// these sites (gledaitv serves some on "Player 1" and some only on
-	// "Player 2"), so the page is the authority on both the stream and the
-	// players, and the players are tried in the order the page lists them.
-	if profile.PrefixID {
-		// The site addresses a channel by the numeric id in the page path, so an
-		// entry that only carries a slug cannot be resolved to a page without
-		// risking another channel. Fail loudly instead: the catalog regenerates
-		// the ids on the next reload.
-		if num, _, ok := splitBGChannelID(slug); !ok || num == "" {
-			return "", fmt.Errorf("%s channel %q: no site channel id (reload the channel list)", profile.ID, slug)
-		}
-	}
-	pageURL := profile.pageURL(slug)
-	pageBody, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(pageURL), pageURL)
+	body, err := fetchBGTVWithHeaders(ctx, client, profile.headersFor(target), target)
 	if err != nil {
 		return "", err
 	}
-	if u, err := firstBGTVStreamInPage(pageBody, pageURL); err == nil {
-		return u, nil
-	}
-
-	// 3. Fall back to the players the page embeds, in page order. A player is
-	// skipped only when it names a channel that is recognisably not this one:
-	// the player slug is not the page slug (diema-sport is served as
-	// ?my=diemasport), so a strict comparison would throw away the player that
-	// works.
-	own := bgChannelIDForms(slug)
-	var lastErr error
-	players := profile.playerCandidatesFromPage(pageBody, pageURL, slug)
-	for _, player := range players {
-		if m := bgPlayerSlugRE.FindStringSubmatch(player); m != nil {
-			if want := strings.ToLower(m[1]); !own[want] && !own[strings.ReplaceAll(want, "-", "")] {
-				continue
-			}
+	u, err := firstBGTVStreamInPage(body, target)
+	if err != nil {
+		if looksGated(body) {
+			return "", fmt.Errorf("%s channel %q: the player host answered with a bot/ad-block gate", profile.ID, slug)
 		}
-		body, err := fetchBGTVWithHeaders(ctx, client, profile.headersWithReferer(player, pageURL), player)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		if u, err := firstBGTVStreamInPage(body, player); err == nil {
-			return u, nil
-		} else {
-			lastErr = err
-		}
+		return "", fmt.Errorf("%s channel %q: %w", profile.ID, slug, err)
 	}
-	// 4. The player only exists in a browser: run it in headless Chrome and read
-	// the manifest out of the page's own network log. This is what a person
-	// watching the site does, and it is the mechanism that works when the embed
-	// builds its URL in JavaScript.
-	for _, player := range players {
-		if urls, err := bgPlayerBrowser(ctx, player); err == nil && len(urls) > 0 {
-			return urls[0], nil
-		} else if err != nil && errors.Is(err, errNoBrowser) {
-			break
-		} else if err != nil {
-			lastErr = err
-		}
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("%s channel %q: channel page carries no stream and embeds no player", profile.ID, slug)
-	}
-	return "", lastErr
+	return u, nil
 }
 
 // firstBGTVStreamIn extracts the first usable HLS URL from a player page or a

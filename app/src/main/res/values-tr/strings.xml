@@ -385,17 +385,4 @@
     <string name="health_chip_ac">Priz Gücü</string>
     <string name="health_chip_temp">%1$.1f°C</string>
     <string name="health_chip_recoveries">Kurtarma: %1$d</string>
-    <string name="capture_title">Oynatıcıyı çalıştır ve yayını kaydet</string>
-    <string name="capture_hint">Bazı oynatıcılar yalnızca gerçek tarayıcıda çalışır. Aşağıdaki oynatıcıda oynat düğmesine bas; yayın başladığında adres yakalanır ve sunucuya kaydedebilirsin.</string>
-    <string name="capture_hint_found">Yayın adresi yakalandı. Bu kanal için kullanmak üzere kaydet.</string>
-    <string name="capture_status_opening">Oynatıcı açılıyor…</string>
-    <string name="capture_status_found">Yayın adresi bulundu.</string>
-    <string name="capture_save">Sunucuya kaydet</string>
-    <string name="capture_saving">Kaydediliyor…</string>
-    <string name="capture_save_failed">Kaydedilemedi. Tekrar dene.</string>
-    <string name="capture_close">Kapat</string>
-    <string name="capture_no_player">Bu kanal için çalıştırılacak oynatıcı sayfası yok.</string>
-    <string name="capture_saved">Yayın bu kanal için kaydedildi.</string>
-    <string name="capture_action">Yayını yakala</string>
-    <string name="capture_channel_label">Kanal kimliği, örn. bgtv_gledai_60-nova-tv</string>
 </resources>

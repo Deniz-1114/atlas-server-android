@@ -599,7 +599,7 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 		if ch.StreamURL != "" {
 			// The page was fetched but the stream lives behind the page's player,
 			// so say where the failure actually was - and how to get past it.
-			detail = "the site's player gave no stream; open /live/capture?id=" + url.QueryEscape(targetID) + " to run the player in your own browser and save the address"
+			detail = "the site's player gave no stream"
 		}
 		return nil, fmt.Errorf("live: no live stream found for %q (%s)", targetID, detail)
 	}

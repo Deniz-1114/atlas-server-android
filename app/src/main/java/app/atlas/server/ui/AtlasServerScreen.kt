@@ -958,8 +958,7 @@ fun AtlasServerScreen() {
                                 showMessage(context.getString(R.string.streams_epg_removed))
                             }
                         },
-                        onNotify = ::showMessage,
-                        serverBase = activePreviewBaseUrl
+                        onNotify = ::showMessage
                             )
                         } else {
                             MediaRadioTabContent(

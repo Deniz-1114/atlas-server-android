@@ -111,8 +111,7 @@ internal fun StreamsTabContent(
     onToggleEpgRegion: (String) -> Unit,
     onAddCustomEpgUrl: (String) -> Unit,
     onRemoveCustomEpgUrl: (String) -> Unit,
-    onNotify: (String) -> Unit,
-    serverBase: String = "http://127.0.0.1:8080"
+    onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
     val colors = AtlasThemeTokens.colors
@@ -121,8 +120,6 @@ internal fun StreamsTabContent(
     var nameInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
-    var captureTarget by remember { mutableStateOf("") }
-    var captureInput by remember { mutableStateOf("") }
 
     val resultsById = remember(catalogStats) {
         catalogStats?.sources.orEmpty().associateBy { it.id }
@@ -778,81 +775,6 @@ internal fun StreamsTabContent(
                 }
             }
         }
-
-        // A channel whose player only works in a real browser: run it in the app
-        // and save what it loads. This is the fallback for those channels only;
-        // everything else resolves on the server without this step.
-        StreamCaptureCard(
-            input = captureInput,
-            onInputChange = { captureInput = it },
-            onOpen = {
-                val id = captureInput.trim()
-                if (id.isEmpty()) {
-                    onNotify(context.getString(R.string.capture_no_player))
-                } else {
-                    captureTarget = if (id.startsWith("tv:")) id else "tv:" + id
-                }
-            }
-        )
-    }
-
-    if (captureTarget.isNotEmpty()) {
-        StreamCaptureDialog(
-            serverBase = serverBase,
-            channelId = captureTarget,
-            onDismiss = { captureTarget = "" },
-            onSaved = {
-                captureTarget = ""
-                onNotify(context.getString(R.string.capture_saved))
-            }
-        )
-    }
-}
-
-@Composable
-private fun StreamCaptureCard(
-    input: String,
-    onInputChange: (String) -> Unit,
-    onOpen: () -> Unit
-) {
-    val colors = AtlasThemeTokens.colors
-    ServerCard {
-        Text(
-            text = stringResource(R.string.capture_action),
-            color = colors.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = stringResource(R.string.capture_hint),
-            color = colors.textSecondary,
-            fontSize = 12.sp,
-            lineHeight = 16.sp
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedTextField(
-            value = input,
-            onValueChange = onInputChange,
-            label = { Text(stringResource(R.string.capture_channel_label)) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.accent,
-                unfocusedBorderColor = colors.cardBorder,
-                focusedLabelColor = colors.accent,
-                unfocusedLabelColor = colors.textSecondary,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                cursorColor = colors.accent
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        ActionPillButton(
-            text = stringResource(R.string.capture_action),
-            variant = ButtonVariant.PRIMARY,
-            onClick = onOpen
-        )
     }
 }
 

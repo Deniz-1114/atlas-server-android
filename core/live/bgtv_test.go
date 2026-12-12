@@ -163,11 +163,11 @@ func TestNormaliseBGTVStreamURL(t *testing.T) {
 // and a relative path with no page is not usable.
 func TestBGFirstStreamResolvesRelativeManifest(t *testing.T) {
 	body := []byte(`<script>var p={file:"/live/btv/index.m3u8?e=5&hash=z"};</script>`)
-	got, err := firstBGTVStreamInPage(body, "https://cdn.gledaitv.live/embed.php?my=btv")
+	got, err := firstBGTVStreamInPage(body, "https://www.seirsanduk.online/?id=btv")
 	if err != nil {
 		t.Fatalf("relative manifest not resolved: %v", err)
 	}
-	if got != "https://cdn.gledaitv.live/live/btv/index.m3u8?e=5&hash=z" {
+	if got != "https://www.seirsanduk.online/live/btv/index.m3u8?e=5&hash=z" {
 		t.Errorf("resolved stream = %q", got)
 	}
 	if _, err := firstBGTVStreamIn(body); err == nil {
