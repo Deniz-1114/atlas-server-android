@@ -82,9 +82,11 @@ func TestCatalogExtrasParsing(t *testing.T) {
 	}{
 		{"", "", 0},
 		{"atlas-live", "", 0},
-		{"atlas-live/search=bTV", "bTV", 0},
+		{"search=bTV", "bTV", 0},
+		{"atlas-live/search=bTV", "bTV", 0}, // id glued onto the extras
+		{"search=trt%201&skip=40", "trt 1", 40},
 		{"atlas-live/search=trt%201&skip=40", "trt 1", 40},
-		{"atlas-live/search=bTV&skip=abc", "bTV", 0},
+		{"search=bTV&skip=abc", "bTV", 0},
 	}
 	for _, c := range cases {
 		search, skip := parseCatalogExtras(c.segment)

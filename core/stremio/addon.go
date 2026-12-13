@@ -356,6 +356,12 @@ func channelIDFromPath(path []string) string {
 // it joined with "&" inside one path segment.
 func parseCatalogExtras(segment string) (search string, skip int) {
 	segment = strings.TrimSuffix(segment, ".json")
+	// Stremio usually sends the extras as their own segment ("search=bTV"), but
+	// the catalog id can arrive glued on as "atlas-live/search=bTV". Accept both
+	// rather than silently ignoring the search in one of the two shapes.
+	if idx := strings.LastIndex(segment, "/"); idx >= 0 {
+		segment = segment[idx+1:]
+	}
 	if segment == "" || !strings.Contains(segment, "=") {
 		return "", 0
 	}
