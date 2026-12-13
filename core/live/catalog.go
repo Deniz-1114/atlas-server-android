@@ -51,6 +51,9 @@ type Channel struct {
 	Favorite      bool          `json:"favorite,omitempty"`
 	CustomName    string        `json:"custom_name,omitempty"`
 	CustomGroup   string        `json:"custom_group,omitempty"`
+	// PreferredSource is the user's pinned stream for this channel (set through a
+	// ChannelPref, applied in ApplyChannelPrefs). Empty means unpinned.
+	PreferredSource string `json:"preferred_source,omitempty"`
 }
 
 var (

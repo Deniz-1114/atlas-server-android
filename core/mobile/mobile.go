@@ -275,6 +275,42 @@ func ReloadLiveCatalog(dataDir string) string {
 	return string(raw)
 }
 
+// GetClients returns the connected-player log as a JSON-encoded live.ClientsSnapshot.
+func GetClients() string {
+	raw, err := json.Marshal(live.GetClientsSnapshot())
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ResetClients clears the connected-player log.
+func ResetClients() {
+	live.ResetClients()
+}
+
+// GetChannelSources returns a channel's selectable stream sources as JSON.
+func GetChannelSources(dataDir string, channelID string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	ch := live.FindChannel(context.Background(), channelID)
+	if ch == nil {
+		return "{}"
+	}
+	raw, err := json.Marshal(map[string]any{
+		"status":    "ok",
+		"id":        ch.ID,
+		"name":      ch.Name,
+		"preferred": ch.PreferredSource,
+		"sources":   live.ChannelSourceChoices(*ch),
+	})
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
 // GetExtraSourcesStats returns the most recent live.CatalogStats snapshot encoded as JSON.
 func GetExtraSourcesStats() string {
 	stats := live.GetCatalogStats()
