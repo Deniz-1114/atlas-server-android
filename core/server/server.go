@@ -233,7 +233,17 @@ func Start(opts Options) (*Instance, error) {
 
 	// Stream and resolver endpoints
 	mux.HandleFunc("/stream/resolve", multiResolver.HandleResolve)
-	mux.HandleFunc("/stream/", proxyHandler.HandleStream)
+	mux.HandleFunc("/stream/", func(w http.ResponseWriter, r *http.Request) {
+		// Stremio's stream resource lives at the same path shape as the media
+		// proxy (/stream/{type}/{id}), and the addon is installed from whatever
+		// root Stremio picked. Delegate its three content types so neither handler
+		// has to guess from the URL. Everything else stays with the proxy.
+		if isStremioStreamPath(r.URL.Path) {
+			stremioHandler.ServeHTTP(w, r)
+			return
+		}
+		proxyHandler.HandleStream(w, r)
+	})
 	mux.HandleFunc("/sub/resolve", multiResolver.HandleSubResolve)
 	mux.HandleFunc("/sub/", proxyHandler.HandleSub)
 	mux.HandleFunc("/proxy/media", proxyHandler.HandleProxyMedia)
@@ -548,6 +558,24 @@ func noteClientRequest(r *http.Request) {
 		channelName = cachedChannelName(r.Context(), channelID, &channelID)
 	}
 	live.NoteClientRequest(ip, r.UserAgent(), path, channelID, channelName)
+}
+
+// isStremioStreamPath reports whether a /stream/... request is Stremio's stream
+// resource rather than the media proxy's. The two are distinguishable: the addon
+// prefixes every item id with "atlas:" and appends ".json", the proxy does
+// neither.
+func isStremioStreamPath(path string) bool {
+	if !strings.HasPrefix(path, "/stream/") {
+		return false
+	}
+	seg := strings.TrimPrefix(path, "/stream/")
+	// Drop the content type segment ("tv", "movie", ...).
+	if i := strings.Index(seg, "/"); i >= 0 {
+		seg = seg[i+1:]
+	} else {
+		return false
+	}
+	return strings.Contains(seg, "atlas:") && strings.HasSuffix(seg, ".json")
 }
 
 // Channel names for the client log are memoised: a player asks for a segment
