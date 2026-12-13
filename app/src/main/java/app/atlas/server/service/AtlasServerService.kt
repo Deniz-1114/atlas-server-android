@@ -799,7 +799,8 @@ class AtlasServerService : Service() {
                 context.filesDir.absolutePath,
                 query.trim(),
                 onlyWithAlternatives,
-                limit
+                // gomobile binds Go int as Long.
+                limit.toLong()
             )
             if (raw.isBlank() || raw == "{}") null
             else AtlasJson.decodeFromString(ChannelPickerPage.serializer(), raw)
