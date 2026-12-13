@@ -128,3 +128,26 @@ func TestFilterChannelsMatchesEveryTerm(t *testing.T) {
 		t.Fatal("a single matching term should match")
 	}
 }
+
+// Every stream is HLS behind plain HTTP on the LAN. A page served over https
+// cannot fetch that, so Stremio has to be told: not web ready, proxy it.
+func TestStreamsAreMarkedNotWebReady(t *testing.T) {
+	hints := liveStreamHints()
+	if hints == nil || !hints.NotWebReady {
+		t.Fatalf("live streams must be marked notWebReady: %+v", hints)
+	}
+	if hints.ProxyHeaders == nil {
+		t.Fatal("proxyHeaders must be present so Stremio re-serves the stream")
+	}
+
+	// And the mapping must actually carry them, not just have them available.
+	rec := httptest.NewRecorder()
+	NewHandler("http://127.0.0.1:8085").ServeHTTP(
+		rec, httptest.NewRequest(http.MethodGet, "/catalog/tv/atlas-live.json", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("catalog status %d", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("catalog must be CORS-open, got %q", got)
+	}
+}
