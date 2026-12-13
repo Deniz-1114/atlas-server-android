@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -112,6 +113,8 @@ internal fun StreamsTabContent(
     onRemoveCustomSource: (CustomM3USource) -> Unit,
     onSelectAutoRefreshHours: (Int) -> Unit,
     onToggleAutoHealthCheck: (Boolean) -> Unit,
+    /** Opens the channel search that leads into the per-channel source picker. */
+    onOpenChannelSearch: () -> Unit,
     onToggleEpgRegion: (String) -> Unit,
     onAddCustomEpgUrl: (String) -> Unit,
     onRemoveCustomEpgUrl: (String) -> Unit,
@@ -416,6 +419,31 @@ internal fun StreamsTabContent(
                 enabled = !reloading,
                 onToggleCountry = { id, checked -> onToggleBuiltin(id, checked) },
                 onDismiss = { countryPickerOpen = false }
+            )
+        }
+
+        // Per-channel sources: opens a searchable channel list, so nobody has to
+        // know a catalogue id to use this.
+        ServerCard {
+            Text(
+                text = stringResource(R.string.streams_source_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.streams_source_body),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            ActionPillButton(
+                text = stringResource(R.string.streams_source_button),
+                icon = Icons.Rounded.Search,
+                variant = ButtonVariant.PRIMARY,
+                onClick = onOpenChannelSearch
             )
         }
 

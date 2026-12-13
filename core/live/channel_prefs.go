@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,15 +23,27 @@ type ChannelPref struct {
 	Favorite    bool   `json:"favorite,omitempty"`
 	CustomName  string `json:"custom_name,omitempty"`
 	CustomGroup string `json:"custom_group,omitempty"`
+	// PreferredSource pins one of the channel's stream URLs as the one /live/stream
+	// hands out. Empty means "let the resolver decide" (the order the catalog
+	// gives, then the liveness probe).
+	PreferredSource string `json:"preferred_source,omitempty"`
 }
 
 func (p ChannelPref) isEmpty() bool {
-	return !p.Hidden && !p.Favorite && p.CustomName == "" && p.CustomGroup == ""
+	return !p.Hidden && !p.Favorite && p.CustomName == "" && p.CustomGroup == "" && p.PreferredSource == ""
 }
 
 func sanitizeChannelPref(p ChannelPref) ChannelPref {
 	p.CustomName = strings.TrimSpace(p.CustomName)
 	p.CustomGroup = strings.TrimSpace(p.CustomGroup)
+	// Only ever store an absolute stream URL: this value is used to pick a stream,
+	// so anything else (a path, a scheme we do not fetch) is dropped rather than
+	// carried around.
+	if u := strings.TrimSpace(p.PreferredSource); u != "" && isValidHTTPURL(u) {
+		p.PreferredSource = u
+	} else {
+		p.PreferredSource = ""
+	}
 	if len([]rune(p.CustomName)) > 80 {
 		p.CustomName = string([]rune(p.CustomName)[:80])
 	}
@@ -47,6 +60,7 @@ type ChannelPrefsSummary struct {
 	FavoriteCount  int `json:"favorite_count"`
 	RenamedCount   int `json:"renamed_count"`
 	RegroupedCount int `json:"regrouped_count"`
+	PinnedCount    int `json:"pinned_count"`
 }
 
 var (
@@ -142,6 +156,9 @@ func GetChannelPrefsSummary() ChannelPrefsSummary {
 		if p.CustomGroup != "" {
 			s.RegroupedCount++
 		}
+		if p.PreferredSource != "" {
+			s.PinnedCount++
+		}
 	}
 	return s
 }
@@ -183,6 +200,7 @@ func UpdateChannelPref(channelID string, pref ChannelPref) (ChannelPref, error) 
 		return sp, nil
 	}
 	prefsMu.Lock()
+	changed := true
 	if sp.isEmpty() {
 		delete(prefsData, id)
 	} else {
@@ -190,10 +208,16 @@ func UpdateChannelPref(channelID string, pref ChannelPref) (ChannelPref, error) 
 			prefsMu.Unlock()
 			return sp, nil
 		}
+		changed = prefsData[id] != sp
 		prefsData[id] = sp
 	}
 	err := saveChannelPrefsLocked()
 	prefsMu.Unlock()
+	if changed {
+		// The resolved stream is cached for a short while; a change to which URL a
+		// channel should play has to take effect now, not when the entry expires.
+		bumpLiveCacheEpoch()
+	}
 	return sp, err
 }
 
@@ -313,6 +337,7 @@ func ApplyChannelPrefs(channels []Channel, includeHidden bool) []Channel {
 				ch.CleanGroup = p.CustomGroup
 				ch.CustomGroup = p.CustomGroup
 			}
+			ch.PreferredSource = p.PreferredSource
 		}
 		if ch.Favorite {
 			favs = append(favs, ch)
@@ -326,4 +351,44 @@ func ApplyChannelPrefs(channels []Channel, includeHidden bool) []Channel {
 // GetVisibleChannels returns non-hidden live TV channels with rename/group overrides applied and favorites first.
 func GetVisibleChannels(ctx context.Context) []Channel {
 	return ApplyChannelPrefs(GetChannels(ctx), false)
+}
+
+// SourceChoice is one of a channel's stream URLs as offered to a player.
+type SourceChoice struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+	// Pinned marks the URL the user chose for this channel.
+	Pinned bool `json:"pinned"`
+}
+
+// ChannelSourceChoices lists every stream URL a channel carries, de-duplicated and
+// with the pinned one first. It is what the playlist's "one entry per source" mode
+// and the app's source picker are built from, so both show the same order.
+func ChannelSourceChoices(ch Channel) []SourceChoice {
+	out := make([]SourceChoice, 0, 1+len(ch.Backups)+len(ch.NamedSources))
+	seen := make(map[string]bool, 1+len(ch.Backups)+len(ch.NamedSources))
+	add := func(label, rawURL string) {
+		u := strings.TrimSpace(rawURL)
+		if u == "" || seen[u] {
+			return
+		}
+		seen[u] = true
+		out = append(out, SourceChoice{Label: label, URL: u, Pinned: u == ch.PreferredSource})
+	}
+	pinned := strings.TrimSpace(ch.PreferredSource)
+	if pinned != "" {
+		add("Seçili", pinned)
+	}
+	add("Ana Kaynak", ch.StreamURL)
+	for i, b := range ch.Backups {
+		label := "Yedek"
+		if len(ch.Backups) > 1 {
+			label = fmt.Sprintf("Yedek %d", i+1)
+		}
+		add(label, b)
+	}
+	for _, ns := range ch.NamedSources {
+		add(strings.TrimSpace(ns.Name), ns.URL)
+	}
+	return out
 }

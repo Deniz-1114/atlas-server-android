@@ -335,6 +335,10 @@ func Start(opts Options) (*Instance, error) {
 	loggingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		// Track who is connected before serving: the player asking for a manifest
+		// or a segment is a connected client, and this is the only place that sees
+		// every such request.
+		noteClientRequest(r)
 		mux.ServeHTTP(sw, r)
 		dur := time.Since(start)
 		if strings.HasPrefix(r.URL.Path, "/stream") || strings.HasPrefix(r.URL.Path, "/live") || strings.HasPrefix(r.URL.Path, "/media") || strings.HasPrefix(r.URL.Path, "/radio") || strings.HasPrefix(r.URL.Path, "/proxy") || strings.HasPrefix(r.URL.Path, "/playlist") || (strings.HasPrefix(r.URL.Path, "/dav") && r.Method != "PROPFIND") {
@@ -495,4 +499,85 @@ func (i *Instance) LANURL() string {
 		return ""
 	}
 	return config.DetectLANAddressesWithScheme(i.cfg.Port, i.cfg.TLSEnabled).PrimaryURL
+}
+
+// noteClientRequest feeds the connected-player log (see live.NoteClientRequest).
+// Only the endpoints a player actually polls are counted, so a browser sitting on
+// the dashboard does not look like a player.
+func noteClientRequest(r *http.Request) {
+	if r == nil {
+		return
+	}
+	path := r.URL.Path
+	if path == "/clients" || path == "/api/clients" {
+		return
+	}
+	isPlayback := strings.HasPrefix(path, "/live/stream") ||
+		strings.HasPrefix(path, "/stream") ||
+		strings.HasPrefix(path, "/media") ||
+		strings.HasPrefix(path, "/radio") ||
+		path == "/live.m3u" || path == "/live.m3u8" ||
+		strings.HasPrefix(path, "/playlist")
+	if !isPlayback {
+		return
+	}
+	ip := clientIPFromRequest(r)
+	channelID := strings.TrimSpace(r.URL.Query().Get("id"))
+	if channelID == "" {
+		channelID = strings.TrimSpace(r.URL.Query().Get("channel"))
+	}
+	channelName := ""
+	if channelID != "" {
+		channelName = cachedChannelName(r.Context(), channelID, &channelID)
+	}
+	live.NoteClientRequest(ip, r.UserAgent(), path, channelID, channelName)
+}
+
+// Channel names for the client log are memoised: a player asks for a segment
+// every few seconds and the id->name lookup walks the whole catalog, which is
+// far too much work to repeat per segment.
+var (
+	clientChannelNamesMu sync.Mutex
+	clientChannelNames   = make(map[string]string, 64)
+)
+
+func cachedChannelName(ctx context.Context, id string, canonical *string) string {
+	clientChannelNamesMu.Lock()
+	name, ok := clientChannelNames[id]
+	clientChannelNamesMu.Unlock()
+	if ok {
+		return name
+	}
+	var found string
+	if ch := live.FindChannel(ctx, id); ch != nil {
+		if canonical != nil {
+			*canonical = ch.ID
+		}
+		found = ch.Name
+	}
+	clientChannelNamesMu.Lock()
+	if len(clientChannelNames) < 512 {
+		clientChannelNames[id] = found
+	}
+	clientChannelNamesMu.Unlock()
+	return found
+}
+
+// clientIPFromRequest prefers the proxied address when the server sits behind
+// one, and falls back to the socket address.
+func clientIPFromRequest(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if first, _, found := strings.Cut(xff, ","); found {
+			return strings.TrimSpace(first)
+		}
+		return xff
+	}
+	if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); real != "" {
+		return real
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return strings.TrimSpace(r.RemoteAddr)
+	}
+	return host
 }

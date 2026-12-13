@@ -26,7 +26,11 @@ import app.atlas.server.R
 import app.atlas.server.data.AtlasJson
 import app.atlas.server.data.BackupRestoreSummary
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPref
 import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.ChannelPickerPage
+import app.atlas.server.data.ChannelSources
+import app.atlas.server.data.ClientsSnapshot
 import app.atlas.server.data.CrashRecoveryStats
 import app.atlas.server.data.DeviceHealthState
 import app.atlas.server.data.EPGStatus
@@ -55,6 +59,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -766,6 +772,68 @@ class AtlasServerService : Service() {
             if (raw.isBlank()) null
             else AtlasJson.decodeFromString(CatalogStats.serializer(), raw)
         }.getOrNull()
+
+        /** Connected players as the server last saw them (see live.GetClientsSnapshot). */
+        fun getClients(): ClientsSnapshot? = runCatching {
+            val raw = Mobile.getClients()
+            if (raw.isBlank() || raw == "{}") null
+            else AtlasJson.decodeFromString(ClientsSnapshot.serializer(), raw)
+        }.getOrNull()
+
+        fun resetClients() {
+            runCatching { Mobile.resetClients() }
+        }
+
+        /**
+         * Searches the channel catalog for the source picker: the app never asks a
+         * person to know a tvg-id. [onlyWithAlternatives] keeps just the channels
+         * that actually have something to choose between.
+         */
+        fun searchChannels(
+            context: Context,
+            query: String,
+            onlyWithAlternatives: Boolean = true,
+            limit: Int = 200
+        ): ChannelPickerPage? = runCatching {
+            val raw = Mobile.listChannelsForPicker(
+                context.filesDir.absolutePath,
+                query.trim(),
+                onlyWithAlternatives,
+                // gomobile binds Go int as Long.
+                limit.toLong()
+            )
+            if (raw.isBlank() || raw == "{}") null
+            else AtlasJson.decodeFromString(ChannelPickerPage.serializer(), raw)
+        }.getOrNull()
+
+        /** The stream URLs a channel carries, for the per-channel source picker. */
+        fun getChannelSources(context: Context, channelId: String): ChannelSources? = runCatching {
+            val raw = Mobile.getChannelSources(context.filesDir.absolutePath, channelId)
+            if (raw.isBlank() || raw == "{}") null
+            else AtlasJson.decodeFromString(ChannelSources.serializer(), raw)
+        }.getOrNull()
+
+        /**
+         * Pins one of a channel's stream URLs. An empty [url] clears the pin.
+         * The other prefs for the channel are read back and preserved.
+         */
+        fun setChannelPreferredSource(context: Context, channelId: String, url: String) {
+            runCatching {
+                val prefs = Mobile.getChannelPrefs(context.filesDir.absolutePath)
+                val current = if (prefs.isBlank()) emptyMap()
+                else AtlasJson.decodeFromString(
+                    MapSerializer(String.serializer(), ChannelPref.serializer()),
+                    prefs
+                )
+                val existing = current[channelId] ?: ChannelPref()
+                val updated = existing.copy(preferredSource = url.trim())
+                Mobile.setChannelPref(
+                    context.filesDir.absolutePath,
+                    channelId,
+                    AtlasJson.encodeToString(ChannelPref.serializer(), updated)
+                )
+            }
+        }
 
         fun getExtraSourcesConfig(context: Context): ExtraSourcesConfig? = runCatching {
             val raw = Mobile.getExtraSourcesConfig(context.filesDir.absolutePath)

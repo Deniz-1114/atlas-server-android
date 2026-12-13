@@ -604,11 +604,31 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 		return nil, fmt.Errorf("live: no live stream found for %q (%s)", targetID, detail)
 	}
 
+	// A pinned source for this channel wins over both the request parameter and
+	// the liveness probe: the user explicitly chose it. It is re-applied after
+	// the probe below, because the probe re-sorts the list.
+	if ch != nil {
+		if pinned := strings.TrimSpace(ch.PreferredSource); pinned != "" {
+			for i, c := range candidates {
+				if c.URL == pinned {
+					if i > 0 {
+						pinnedSrc := candidates[i]
+						rest := append(append([]providers.StreamSource{}, candidates[:i]...), candidates[i+1:]...)
+						candidates = append([]providers.StreamSource{pinnedSrc}, rest...)
+					}
+					break
+				}
+			}
+		}
+	}
+
 	// If a specific source preference was given, move matching candidates to the front
 	if pref != "" && pref != "auto" {
 		var matched, rest []providers.StreamSource
 		for _, c := range candidates {
-			if strings.Contains(strings.ToLower(c.Name+" "+c.Title), pref) {
+			// An exact URL wins over a name match: that is how a specific source
+			// (and the playlist's per-source entries) is addressed.
+			if c.URL == preferredSource || strings.Contains(strings.ToLower(c.Name+" "+c.Title), pref) {
 				matched = append(matched, c)
 			} else {
 				rest = append(rest, c)
@@ -650,6 +670,25 @@ func (m *Manager) ResolveChannel(ctx context.Context, targetID, preferredSource 
 	ordered = append(ordered, syncedAlive...)
 	ordered = append(ordered, desyncAlive...)
 	ordered = append(ordered, fallback...)
+
+	// The user's pin is not subject to the probe: a channel they pinned stays
+	// pinned even while it looks dead (a geo-blocked or UA-gated host answers the
+	// probe badly but plays in their player). The rest keep the probe order.
+	if ch != nil {
+		if pinned := strings.TrimSpace(ch.PreferredSource); pinned != "" {
+			for i, c := range ordered {
+				if c.URL == pinned {
+					if i > 0 {
+						pinnedSrc := ordered[i]
+						rest := append(append([]providers.StreamSource{}, ordered[:i]...), ordered[i+1:]...)
+						ordered = append([]providers.StreamSource{pinnedSrc}, rest...)
+					}
+					break
+				}
+			}
+		}
+	}
+
 	res := &providers.StreamResult{
 		Primary: ordered[0],
 	}

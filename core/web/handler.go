@@ -156,6 +156,10 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		h.handleLiveHealth(w, r)
 	case path == "/live/health/check" && r.Method == http.MethodPost:
 		h.handleLiveHealthCheck(w, r)
+	case strings.HasPrefix(path, "/live/sources/") && r.Method == http.MethodGet:
+		h.handleLiveChannelSources(w, r, strings.TrimPrefix(path, "/live/sources/"))
+	case path == "/clients" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		h.handleClients(w, r)
 	case path == "/live/prefs" && r.Method == http.MethodGet:
 		h.handleLivePrefsList(w, r)
 	case path == "/live/prefs/bulk" && r.Method == http.MethodPost:
@@ -984,6 +988,42 @@ func (h *Handler) handleLivePrefUpdate(w http.ResponseWriter, r *http.Request, r
 	})
 }
 
+// handleClients reports which players are connected to the server and what they
+// have been asking for. Read-only: it is a view of live.NoteClientRequest state.
+func (h *Handler) handleClients(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("reset")), "1") && r.Method == http.MethodPost {
+		live.ResetClients()
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "ok",
+		"clients": live.GetClientsSnapshot(),
+	})
+}
+
+// handleLiveChannelSources lists the stream URLs a channel carries, which is what
+// the app's per-channel source picker shows. The pinned one is first and flagged.
+func (h *Handler) handleLiveChannelSources(w http.ResponseWriter, r *http.Request, rawID string) {
+	id, err := url.PathUnescape(strings.TrimSpace(rawID))
+	if err != nil || id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Eksik kanal kimliği"})
+		return
+	}
+	ch := live.FindChannel(r.Context(), id)
+	if ch == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Kanal bulunamadı"})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":   "ok",
+		"id":       ch.ID,
+		"name":     ch.Name,
+		"preferred": ch.PreferredSource,
+		"sources":  live.ChannelSourceChoices(*ch),
+	})
+}
+
 func (h *Handler) handleLivePrefDelete(w http.ResponseWriter, r *http.Request, rawID string) {
 	id, err := url.PathUnescape(strings.TrimSpace(rawID))
 	if err != nil || id == "" {
@@ -1155,6 +1195,14 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 	filterGroup := strings.ToLower(strings.TrimSpace(q.Get("group")))
 	filterQuery := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	preferredSource := strings.TrimSpace(q.Get("source"))
+	// ?sources=all lists every alternative a channel has as its own entry, so the
+	// player's own source switcher can cycle them. Default stays one entry per
+	// channel: players that do not group duplicates would otherwise show the same
+	// channel several times.
+	includeAllSources := func() bool {
+		v := strings.ToLower(strings.TrimSpace(q.Get("sources")))
+		return v == "all" || v == "1" || v == "true"
+	}()
 
 	channels := live.GetVisibleChannels(r.Context())
 	var sb strings.Builder
@@ -1183,8 +1231,27 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 		if preferredSource != "" {
 			streamURL += "&source=" + url.QueryEscape(preferredSource)
 		}
+
+		if !includeAllSources {
+			sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
+				strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, logoURL, groupLabel, cleanTitle, streamURL))
+			continue
+		}
+
+		// One entry per source. The first one is the plain entry (the resolver's
+		// own pick, or the pin); mirrors carry the source name in the title so a
+		// player that shows duplicates still lets a person tell them apart.
 		sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
 			strings.TrimPrefix(ch.ID, "tv:"), cleanTitle, logoURL, groupLabel, cleanTitle, streamURL))
+		for idx, mirror := range live.ChannelSourceChoices(ch) {
+			if strings.TrimSpace(mirror.URL) == "" || mirror.URL == strings.TrimSpace(ch.PreferredSource) {
+				continue
+			}
+			label := strings.ReplaceAll(cleanTitle+" · "+mirror.Label, ",", " ")
+			mirrorURL := fmt.Sprintf("%s/live/stream?id=%s&src=%s", baseURL, url.QueryEscape(ch.ID), strconv.Itoa(idx))
+			sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s_%d\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
+				strings.TrimPrefix(ch.ID, "tv:"), idx+1, label, logoURL, groupLabel, label, mirrorURL))
+		}
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -1211,6 +1278,18 @@ func (h *Handler) HandleLiveStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := strings.TrimSpace(q.Get("source"))
+	// ?src=<n> addresses one of the channel's sources by index, which is how the
+	// playlist's "all sources" entries point at their mirror (the URL itself is
+	// never exposed in the playlist).
+	if rawIdx := strings.TrimSpace(q.Get("src")); rawIdx != "" {
+		if idx, convErr := strconv.Atoi(rawIdx); convErr == nil {
+			if ch := live.FindChannel(r.Context(), id); ch != nil {
+				if choices := live.ChannelSourceChoices(*ch); idx >= 0 && idx < len(choices) && choices[idx].URL != "" {
+					source = choices[idx].URL
+				}
+			}
+		}
+	}
 
 	res, err := h.getLiveManager().ResolveChannel(r.Context(), id, source)
 	if err != nil || res == nil || res.Primary.URL == "" {

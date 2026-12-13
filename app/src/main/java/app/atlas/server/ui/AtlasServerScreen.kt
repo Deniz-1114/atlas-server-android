@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -101,6 +102,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,6 +134,9 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.BuildConfig
 import app.atlas.server.R
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPickerEntry
+import app.atlas.server.data.ChannelSourceChoice
+import app.atlas.server.data.ClientsSnapshot
 import app.atlas.server.data.ChannelPrefsSummary
 import app.atlas.server.data.EPGStatus
 import app.atlas.server.data.LogFilterCategory
@@ -190,6 +195,7 @@ import java.util.Locale
 private enum class ServerTab {
     STATUS,
     STREAMS,
+    CLIENTS,
     SETTINGS,
     LOGS
 }
@@ -235,6 +241,25 @@ fun AtlasServerScreen() {
     val deviceHealth by AtlasServerService.deviceHealth.collectAsState()
 
     var activeTab by remember { mutableStateOf(ServerTab.STATUS) }
+    var clientsSnapshot by remember { mutableStateOf<ClientsSnapshot?>(null) }
+    var clientsRefreshing by remember { mutableStateOf(false) }
+    // Per-channel source picker. Two steps: a searchable channel list, then the
+    // sources of the channel that was picked. The id never has to be known by hand.
+    var channelSearchOpen by remember { mutableStateOf(false) }
+    var channelSearchQuery by remember { mutableStateOf("") }
+    var channelSearchAll by remember { mutableStateOf(false) }
+    var channelSearchEntries by remember { mutableStateOf<List<ChannelPickerEntry>>(emptyList()) }
+    var channelSearchLoading by remember { mutableStateOf(false) }
+    var catalogTotalChannels by remember { mutableIntStateOf(0) }
+
+    // Which channel's sources are on screen, and what came back.
+    var sourcePickerChannel by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var sourcePickerSources by remember { mutableStateOf<List<ChannelSourceChoice>>(emptyList()) }
+    var sourcePickerLoading by remember { mutableStateOf(false) }
+    // Canonical id the server resolved for the channel being edited (the pref is
+    // stored under that id) and its real name.
+    var sourcePickerId by remember { mutableStateOf("") }
+    var sourcePickerName by remember { mutableStateOf("") }
     var streamsSubTab by remember { mutableStateOf(StreamsSubTab.LIVE_TV) }
     var health by remember { mutableStateOf<ServerHealth?>(null) }
     var refreshingHealth by remember { mutableStateOf(false) }
@@ -601,6 +626,51 @@ fun AtlasServerScreen() {
         }
     }
 
+    // Poll the connected-player log while its tab is visible: it is a live view.
+    LaunchedEffect(activeTab, status.phase) {
+        if (activeTab != ServerTab.CLIENTS) return@LaunchedEffect
+        while (true) {
+            val snap = withContext(Dispatchers.IO) { AtlasServerService.getClients() }
+            if (snap != null) clientsSnapshot = snap
+            delay(3_000L)
+        }
+    }
+
+    // Fill the channel search while it is open, and whenever the query or the
+    // "only channels with alternatives" switch changes.
+    LaunchedEffect(channelSearchOpen, channelSearchQuery, channelSearchAll) {
+        if (!channelSearchOpen) return@LaunchedEffect
+        channelSearchLoading = true
+        val page = withContext(Dispatchers.IO) {
+            AtlasServerService.searchChannels(
+                context,
+                channelSearchQuery,
+                onlyWithAlternatives = !channelSearchAll
+            )
+        }
+        channelSearchEntries = page?.channels.orEmpty()
+        if (page != null && page.total > 0) catalogTotalChannels = page.total
+        channelSearchLoading = false
+    }
+
+    // Load the sources of the channel whose picker was just opened.
+    LaunchedEffect(sourcePickerChannel?.first) {
+        val target = sourcePickerChannel ?: return@LaunchedEffect
+        sourcePickerLoading = true
+        val info = withContext(Dispatchers.IO) {
+            AtlasServerService.getChannelSources(context, target.first)
+        }
+        if (info != null) {
+            sourcePickerId = info.id.ifBlank { target.first }
+            sourcePickerName = info.name.ifBlank { target.second }
+        } else {
+            sourcePickerId = target.first
+            sourcePickerName = target.second
+        }
+        sourcePickerSources = info?.sources.orEmpty()
+        sourcePickerLoading = false
+    }
+
     // Poll logs while the Logs tab is visible.
     LaunchedEffect(activeTab, status.phase) {
         if (activeTab != ServerTab.LOGS) return@LaunchedEffect
@@ -923,6 +993,7 @@ fun AtlasServerScreen() {
                                 }
                             }
                         },
+                        onOpenChannelSearch = { channelSearchOpen = true },
                         onToggleEpgRegion = { code ->
                             scope.launch {
                                 val cfg = app.settings.toggleEpgRegion(code)
@@ -1164,6 +1235,33 @@ fun AtlasServerScreen() {
                         }
                     }
 
+                    ServerTab.CLIENTS -> Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        ClientsTabContent(
+                            snapshot = clientsSnapshot,
+                            refreshing = clientsRefreshing,
+                            onRefresh = {
+                                scope.launch {
+                                    clientsRefreshing = true
+                                    val snap = withContext(Dispatchers.IO) { AtlasServerService.getClients() }
+                                    if (snap != null) clientsSnapshot = snap
+                                    clientsRefreshing = false
+                                }
+                            },
+                            onClear = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { AtlasServerService.resetClients() }
+                                    val snap = withContext(Dispatchers.IO) { AtlasServerService.getClients() }
+                                    clientsSnapshot = snap ?: ClientsSnapshot()
+                                    showMessage(context.getString(R.string.clients_cleared))
+                                }
+                            }
+                        )
+                    }
+
                     ServerTab.SETTINGS -> SettingsTabContent(
                         settings = settings,
                         status = status,
@@ -1376,6 +1474,52 @@ fun AtlasServerScreen() {
         }
     }
 
+    if (channelSearchOpen) {
+        ChannelPickerDialog(
+            entries = channelSearchEntries,
+            query = channelSearchQuery,
+            loading = channelSearchLoading,
+            showAll = channelSearchAll,
+            catalogTotal = catalogTotalChannels,
+            onQueryChange = { channelSearchQuery = it },
+            onToggleShowAll = { channelSearchAll = !channelSearchAll },
+            onPick = { id ->
+                channelSearchOpen = false
+                sourcePickerChannel = id to ""
+            },
+            onDismiss = { channelSearchOpen = false }
+        )
+    }
+
+    sourcePickerChannel?.let {
+        ChannelSourcesDialog(
+            channelName = sourcePickerName,
+            sources = sourcePickerSources,
+            loading = sourcePickerLoading,
+            onSelect = { url ->
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        AtlasServerService.setChannelPreferredSource(context, sourcePickerId, url)
+                    }
+                    sourcePickerSources = sourcePickerSources.map { it.copy(pinned = it.url == url) }
+                    sourcePickerChannel = null
+                    showMessage(context.getString(R.string.channel_source_pinned))
+                }
+            },
+            onClear = {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        AtlasServerService.setChannelPreferredSource(context, sourcePickerId, "")
+                    }
+                    sourcePickerSources = sourcePickerSources.map { it.copy(pinned = false) }
+                    sourcePickerChannel = null
+                    showMessage(context.getString(R.string.channel_source_auto))
+                }
+            },
+            onDismiss = { sourcePickerChannel = null }
+        )
+    }
+
     qrTarget?.let { (label, desc, url) ->
         QrCodeDialog(
             title = label,
@@ -1489,6 +1633,13 @@ private fun TabBar(
                 icon = Icons.Rounded.LiveTv,
                 selected = activeTab == ServerTab.STREAMS,
                 onClick = { onSelectTab(ServerTab.STREAMS) },
+                modifier = Modifier.weight(1f)
+            )
+            CompactTabButton(
+                label = stringResource(R.string.tab_clients),
+                icon = Icons.Rounded.Devices,
+                selected = activeTab == ServerTab.CLIENTS,
+                onClick = { onSelectTab(ServerTab.CLIENTS) },
                 modifier = Modifier.weight(1f)
             )
             CompactTabButton(
