@@ -362,7 +362,10 @@ func FindChannel(ctx context.Context, targetID string) *Channel {
 	if raw == "" {
 		return nil
 	}
-	channels := GetChannels(ctx)
+	// Apply the user's overrides here, not just in the playlist path: this is what
+	// /live/stream, /live/sources and ClientsTab resolve through, and the pinned
+	// source lives in a pref. Without this a pin was silently ignored.
+	channels := ApplyChannelPrefs(GetChannels(ctx), true)
 	searchKey := CleanKey(strings.TrimPrefix(strings.TrimPrefix(raw, "tv:"), "TV:"))
 	searchBare := StripQualitySuffix(searchKey)
 

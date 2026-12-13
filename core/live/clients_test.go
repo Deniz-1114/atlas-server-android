@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -109,5 +110,37 @@ func TestChannelPrefKeepsOnlyValidPinnedSource(t *testing.T) {
 	}
 	if !(ChannelPref{}).isEmpty() {
 		t.Fatal("an empty pref must stay empty")
+	}
+}
+
+// The pinned source is stored as a channel pref, and FindChannel is what the
+// stream path resolves through — so the pin has to survive that lookup or it is
+// silently ignored (which is exactly what used to happen).
+func TestFindChannelAppliesPinnedSource(t *testing.T) {
+	resetChannelPrefsForTest()
+	defer resetChannelPrefsForTest()
+
+	const id = "tv:PinTest.bg"
+	const pinned = "https://example.com/pinned.m3u8"
+	// Seed the catalog cache directly: FindChannel reads it without fetching.
+	globalCatalog.mu.Lock()
+	globalCatalog.channels = []Channel{{ID: id, Name: "Pin Test", StreamURL: "https://example.com/main.m3u8"}}
+	globalCatalog.fetched = time.Now()
+	globalCatalog.mu.Unlock()
+	defer InvalidateCatalogCache()
+
+	if _, err := UpdateChannelPref(id, ChannelPref{PreferredSource: pinned}); err != nil {
+		t.Fatalf("setting the pin failed: %v", err)
+	}
+	ch := FindChannel(context.Background(), id)
+	if ch == nil {
+		t.Fatal("channel not found")
+	}
+	if ch.PreferredSource != pinned {
+		t.Fatalf("FindChannel dropped the pin: got %q, want %q", ch.PreferredSource, pinned)
+	}
+	// Pinning must not hide the channel from resolving.
+	if ch.Hidden {
+		t.Fatal("a pin-only pref must not mark the channel hidden")
 	}
 }
