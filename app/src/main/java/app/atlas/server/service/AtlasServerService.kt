@@ -28,6 +28,7 @@ import app.atlas.server.data.BackupRestoreSummary
 import app.atlas.server.data.CatalogStats
 import app.atlas.server.data.ChannelPref
 import app.atlas.server.data.ChannelPrefsSummary
+import app.atlas.server.data.ChannelPickerPage
 import app.atlas.server.data.ChannelSources
 import app.atlas.server.data.ClientsSnapshot
 import app.atlas.server.data.CrashRecoveryStats
@@ -782,6 +783,27 @@ class AtlasServerService : Service() {
         fun resetClients() {
             runCatching { Mobile.resetClients() }
         }
+
+        /**
+         * Searches the channel catalog for the source picker: the app never asks a
+         * person to know a tvg-id. [onlyWithAlternatives] keeps just the channels
+         * that actually have something to choose between.
+         */
+        fun searchChannels(
+            context: Context,
+            query: String,
+            onlyWithAlternatives: Boolean = true,
+            limit: Int = 200
+        ): ChannelPickerPage? = runCatching {
+            val raw = Mobile.listChannelsForPicker(
+                context.filesDir.absolutePath,
+                query.trim(),
+                onlyWithAlternatives,
+                limit
+            )
+            if (raw.isBlank() || raw == "{}") null
+            else AtlasJson.decodeFromString(ChannelPickerPage.serializer(), raw)
+        }.getOrNull()
 
         /** The stream URLs a channel carries, for the per-channel source picker. */
         fun getChannelSources(context: Context, channelId: String): ChannelSources? = runCatching {

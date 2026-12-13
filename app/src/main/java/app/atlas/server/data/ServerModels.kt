@@ -280,8 +280,31 @@ data class ChannelSourceChoice(
 data class ChannelSources(
     val id: String = "",
     val name: String = "",
+    val group: String = "",
     val preferred: String = "",
-    val sources: List<ChannelSourceChoice> = emptyList()
+    val sources: List<ChannelSourceChoice> = emptyList(),
+    @SerialName("alternatives") val alternatives: Boolean = false
+)
+
+/** One row of the channel search behind the source picker. */
+@Serializable
+data class ChannelPickerEntry(
+    val id: String = "",
+    val name: String = "",
+    val group: String = "",
+    val logo: String = "",
+    val lang: String = "",
+    val favorite: Boolean = false,
+    val pinned: Boolean = false,
+    val sources: Int = 0
+)
+
+@Serializable
+data class ChannelPickerPage(
+    val query: String = "",
+    val total: Int = 0,
+    val returned: Int = 0,
+    val channels: List<ChannelPickerEntry> = emptyList()
 )
 
 /**

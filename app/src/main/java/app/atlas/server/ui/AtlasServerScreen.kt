@@ -102,6 +102,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,6 +134,7 @@ import app.atlas.server.AtlasServerApp
 import app.atlas.server.BuildConfig
 import app.atlas.server.R
 import app.atlas.server.data.CatalogStats
+import app.atlas.server.data.ChannelPickerEntry
 import app.atlas.server.data.ChannelSourceChoice
 import app.atlas.server.data.ClientsSnapshot
 import app.atlas.server.data.ChannelPrefsSummary
@@ -241,7 +243,16 @@ fun AtlasServerScreen() {
     var activeTab by remember { mutableStateOf(ServerTab.STATUS) }
     var clientsSnapshot by remember { mutableStateOf<ClientsSnapshot?>(null) }
     var clientsRefreshing by remember { mutableStateOf(false) }
-    // Per-channel source picker: which channel's sources are open, and what came back.
+    // Per-channel source picker. Two steps: a searchable channel list, then the
+    // sources of the channel that was picked. The id never has to be known by hand.
+    var channelSearchOpen by remember { mutableStateOf(false) }
+    var channelSearchQuery by remember { mutableStateOf("") }
+    var channelSearchAll by remember { mutableStateOf(false) }
+    var channelSearchEntries by remember { mutableStateOf<List<ChannelPickerEntry>>(emptyList()) }
+    var channelSearchLoading by remember { mutableStateOf(false) }
+    var catalogTotalChannels by remember { mutableIntStateOf(0) }
+
+    // Which channel's sources are on screen, and what came back.
     var sourcePickerChannel by remember { mutableStateOf<Pair<String, String>?>(null) }
     var sourcePickerSources by remember { mutableStateOf<List<ChannelSourceChoice>>(emptyList()) }
     var sourcePickerLoading by remember { mutableStateOf(false) }
@@ -625,6 +636,23 @@ fun AtlasServerScreen() {
         }
     }
 
+    // Fill the channel search while it is open, and whenever the query or the
+    // "only channels with alternatives" switch changes.
+    LaunchedEffect(channelSearchOpen, channelSearchQuery, channelSearchAll) {
+        if (!channelSearchOpen) return@LaunchedEffect
+        channelSearchLoading = true
+        val page = withContext(Dispatchers.IO) {
+            AtlasServerService.searchChannels(
+                context,
+                channelSearchQuery,
+                onlyWithAlternatives = !channelSearchAll
+            )
+        }
+        channelSearchEntries = page?.channels.orEmpty()
+        if (page != null && page.total > 0) catalogTotalChannels = page.total
+        channelSearchLoading = false
+    }
+
     // Load the sources of the channel whose picker was just opened.
     LaunchedEffect(sourcePickerChannel?.first) {
         val target = sourcePickerChannel ?: return@LaunchedEffect
@@ -965,7 +993,7 @@ fun AtlasServerScreen() {
                                 }
                             }
                         },
-                        onPickChannelSource = { id, name -> sourcePickerChannel = id to name },
+                        onOpenChannelSearch = { channelSearchOpen = true },
                         onToggleEpgRegion = { code ->
                             scope.launch {
                                 val cfg = app.settings.toggleEpgRegion(code)
@@ -1444,6 +1472,23 @@ fun AtlasServerScreen() {
                 }
             }
         }
+    }
+
+    if (channelSearchOpen) {
+        ChannelPickerDialog(
+            entries = channelSearchEntries,
+            query = channelSearchQuery,
+            loading = channelSearchLoading,
+            showAll = channelSearchAll,
+            catalogTotal = catalogTotalChannels,
+            onQueryChange = { channelSearchQuery = it },
+            onToggleShowAll = { channelSearchAll = !channelSearchAll },
+            onPick = { id ->
+                channelSearchOpen = false
+                sourcePickerChannel = id to ""
+            },
+            onDismiss = { channelSearchOpen = false }
+        )
     }
 
     sourcePickerChannel?.let {

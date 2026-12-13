@@ -298,12 +298,98 @@ func GetChannelSources(dataDir string, channelID string) string {
 	if ch == nil {
 		return "{}"
 	}
+	choices := live.ChannelSourceChoices(*ch)
 	raw, err := json.Marshal(map[string]any{
 		"status":    "ok",
 		"id":        ch.ID,
 		"name":      ch.Name,
+		"group":     ch.CleanGroup,
 		"preferred": ch.PreferredSource,
-		"sources":   live.ChannelSourceChoices(*ch),
+		"sources":   choices,
+		// "Has alternatives" is the only thing worth listing 500 channels for: a
+		// channel with one URL has nothing to choose, so the picker can hide it.
+		"alternatives": len(choices) > 1,
+	})
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ChannelPickerEntry is one row of the app's channel list, for choosing which
+// channel's source to pin. It carries the id so the app never has to know one.
+type ChannelPickerEntry struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Group    string `json:"group"`
+	Logo     string `json:"logo"`
+	Lang     string `json:"lang"`
+	Favorite bool   `json:"favorite"`
+	Pinned   bool   `json:"pinned"`
+	// Sources is how many stream URLs the channel carries; fewer than two means
+	// there is nothing to pick between.
+	Sources int `json:"sources"`
+}
+
+// ListChannelsForPicker powers the app's channel search. It is called once each
+// time the picker opens, so it does the cheap thing: read the catalog that is
+// already loaded, string-match it, and cap the result.
+//
+// withAlternatives keeps only channels that actually have more than one URL,
+// which is the interesting set when the question is "which source".
+func ListChannelsForPicker(dataDir string, query string, withAlternatives bool, limit int) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	ctx := context.Background()
+	channels := live.GetVisibleChannels(ctx)
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	terms := strings.Fields(q)
+
+	out := make([]ChannelPickerEntry, 0, 64)
+	for i := range channels {
+		ch := &channels[i]
+		if withAlternatives && len(live.ChannelSourceChoices(*ch)) < 2 && ch.PreferredSource == "" {
+			continue
+		}
+		if len(terms) > 0 {
+			haystack := strings.ToLower(ch.Name + " " + ch.ID + " " + ch.CleanGroup + " " + ch.CustomName)
+			matched := true
+			for _, t := range terms {
+				if !strings.Contains(haystack, t) {
+					matched = false
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, ChannelPickerEntry{
+			ID:       ch.ID,
+			Name:     ch.Name,
+			Group:    ch.CleanGroup,
+			Logo:     ch.Logo,
+			Lang:     ch.Lang,
+			Favorite: ch.Favorite,
+			Pinned:   ch.PreferredSource != "",
+			Sources:  len(live.ChannelSourceChoices(*ch)),
+		})
+		if len(out) >= limit {
+			break
+		}
+	}
+
+	raw, err := json.Marshal(map[string]any{
+		"status":   "ok",
+		"query":    q,
+		"total":    len(channels),
+		"returned": len(out),
+		"channels": out,
 	})
 	if err != nil {
 		return "{}"
