@@ -231,11 +231,10 @@ func Start(opts Options) (*Instance, error) {
 		authedDavHandler.ServeHTTP(w, r.WithContext(ctx))
 	})
 
-	// Stremio addon (manifest, catalog, meta, stream). Stremio renders the stream
-	// resource as a picker, which is how a TV viewer switches between a channel's
-	// sources — something an M3U playlist cannot express. Declared here because the
-	// /stream/ handler below dispatches to it.
-	stremioHandler := stremio.NewHandler(cfg.BaseURL)
+	// Stremio addon (manifest, catalog, meta, stream, subtitles). Stremio renders
+	// the stream resource as a picker, which is how a viewer can switch between
+	// channel/provider sources. Declared here because /stream/ dispatches to it.
+	stremioHandler := stremio.NewHandler("", multiResolver)
 
 	// Stream and resolver endpoints
 	mux.HandleFunc("/stream/resolve", multiResolver.HandleResolve)
@@ -284,6 +283,7 @@ func Start(opts Options) (*Instance, error) {
 	mux.HandleFunc("/manifest.json", stremioHandler.ServeHTTP)
 	mux.HandleFunc("/catalog/", stremioHandler.ServeHTTP)
 	mux.HandleFunc("/meta/", stremioHandler.ServeHTTP)
+	mux.HandleFunc("/subtitles/", stremioHandler.ServeHTTP)
 
 	// API endpoints
 	mux.HandleFunc("/api/", webHandler.HandleAPI)
