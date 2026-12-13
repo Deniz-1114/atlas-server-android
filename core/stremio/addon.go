@@ -172,6 +172,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(path, "/")
+	// The addon can be mounted two ways, and both must work:
+	//   /stremio/catalog/tv/...  — the prefix, used when the manifest URL carries it
+	//   /catalog/tv/...          — the root, used when the manifest was installed as
+	//                              /manifest.json, because Stremio resolves every
+	//                              other resource relative to the manifest's own URL.
+	// Getting this wrong is invisible until install: the manifest loads and the
+	// catalogs 404.
+	if len(parts) > 0 && parts[0] == "stremio" {
+		parts = parts[1:]
+	}
+	if len(parts) == 0 {
+		h.writeJSON(w, map[string]string{"error": "unknown addon route"})
+		return
+	}
 	// Expected: {resource}/{type}/{id...}. The id may itself contain ":" but not
 	// "/", so three parts is the normal case; catalog adds a 4th (extra args).
 	if len(parts) < 2 {

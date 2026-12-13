@@ -264,7 +264,13 @@ func Start(opts Options) (*Instance, error) {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/stremio")
 		stremioHandler.ServeHTTP(w, r)
 	})
+	// The manifest is the addon root: Stremio resolves /catalog, /meta and /stream
+	// relative to whichever URL the manifest was installed from. /stream/ is
+	// already the media proxy, so the addon's stream resource has to live under a
+	// path of its own and the client is told about it through the manifest URL.
 	mux.HandleFunc("/manifest.json", stremioHandler.ServeHTTP)
+	mux.HandleFunc("/catalog/", stremioHandler.ServeHTTP)
+	mux.HandleFunc("/meta/", stremioHandler.ServeHTTP)
 
 	// API endpoints
 	mux.HandleFunc("/api/", webHandler.HandleAPI)
