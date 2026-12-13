@@ -251,7 +251,67 @@ data class ChannelPrefsSummary(
     @SerialName("hidden_count") val hiddenCount: Int = 0,
     @SerialName("favorite_count") val favoriteCount: Int = 0,
     @SerialName("renamed_count") val renamedCount: Int = 0,
-    @SerialName("regrouped_count") val regroupedCount: Int = 0
+    @SerialName("regrouped_count") val regroupedCount: Int = 0,
+    @SerialName("pinned_count") val pinnedCount: Int = 0
+)
+
+/**
+ * Per-channel overrides, mirroring live.ChannelPref in the engine. Only the
+ * fields the app edits are modelled; the rest round-trip untouched.
+ */
+@Serializable
+data class ChannelPref(
+    val hidden: Boolean = false,
+    val favorite: Boolean = false,
+    @SerialName("custom_name") val customName: String = "",
+    @SerialName("custom_group") val customGroup: String = "",
+    @SerialName("preferred_source") val preferredSource: String = ""
+)
+
+/** One of a channel's stream URLs, as offered in the per-channel source picker. */
+@Serializable
+data class ChannelSourceChoice(
+    val label: String = "",
+    val url: String = "",
+    val pinned: Boolean = false
+)
+
+@Serializable
+data class ChannelSources(
+    val id: String = "",
+    val name: String = "",
+    val preferred: String = "",
+    val sources: List<ChannelSourceChoice> = emptyList()
+)
+
+/**
+ * A player the server has seen recently. [client] is the friendly name derived
+ * from the User-Agent ("TiviMate", "VLC", …), [active] means it asked for
+ * something in the last 90 seconds.
+ */
+@Serializable
+data class ClientSession(
+    val id: String = "",
+    val ip: String = "",
+    @SerialName("user_agent") val userAgent: String = "",
+    val client: String = "",
+    val platform: String = "",
+    val active: Boolean = false,
+    @SerialName("first_seen") val firstSeen: Long = 0L,
+    @SerialName("last_seen") val lastSeen: Long = 0L,
+    @SerialName("request_count") val requestCount: Long = 0L,
+    @SerialName("channel_id") val channelId: String = "",
+    @SerialName("channel_name") val channelName: String = "",
+    @SerialName("last_path") val lastPath: String = "",
+    @SerialName("bytes_streamed") val bytesStreamed: Long = 0L
+)
+
+@Serializable
+data class ClientsSnapshot(
+    @SerialName("active_count") val activeCount: Int = 0,
+    @SerialName("total_count") val totalCount: Int = 0,
+    val clients: List<ClientSession> = emptyList(),
+    @SerialName("updated_at") val updatedAt: Long = 0L
 )
 
 @Serializable

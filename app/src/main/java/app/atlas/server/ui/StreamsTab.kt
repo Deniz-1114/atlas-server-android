@@ -112,6 +112,8 @@ internal fun StreamsTabContent(
     onRemoveCustomSource: (CustomM3USource) -> Unit,
     onSelectAutoRefreshHours: (Int) -> Unit,
     onToggleAutoHealthCheck: (Boolean) -> Unit,
+    /** Opens the per-channel source picker with (channelId, channelName). */
+    onPickChannelSource: (String, String) -> Unit,
     onToggleEpgRegion: (String) -> Unit,
     onAddCustomEpgUrl: (String) -> Unit,
     onRemoveCustomEpgUrl: (String) -> Unit,
@@ -125,6 +127,7 @@ internal fun StreamsTabContent(
     var urlInput by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
     var countryPickerOpen by remember { mutableStateOf(false) }
+    var sourceChannelInput by remember { mutableStateOf("") }
 
     val resultsById = remember(catalogStats) {
         catalogStats?.sources.orEmpty().associateBy { it.id }
@@ -416,6 +419,46 @@ internal fun StreamsTabContent(
                 enabled = !reloading,
                 onToggleCountry = { id, checked -> onToggleBuiltin(id, checked) },
                 onDismiss = { countryPickerOpen = false }
+            )
+        }
+
+        // Per-channel sources. The channel id is what the playlist shows as tvg-id
+        // (e.g. 78TV.bg), so it can be typed straight from a player's channel info.
+        ServerCard {
+            Text(
+                text = stringResource(R.string.streams_source_title),
+                color = colors.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.streams_source_body),
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = sourceChannelInput,
+                onValueChange = { sourceChannelInput = it.take(120) },
+                label = { Text(stringResource(R.string.streams_source_field)) },
+                placeholder = { Text(stringResource(R.string.streams_source_hint)) },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            ActionPillButton(
+                text = stringResource(R.string.streams_source_button),
+                icon = Icons.Rounded.Link,
+                variant = ButtonVariant.PRIMARY,
+                enabled = sourceChannelInput.isNotBlank(),
+                onClick = {
+                    val raw = sourceChannelInput.trim()
+                    val id = if (raw.startsWith("tv:")) raw else "tv:" + raw
+                    onPickChannelSource(id, raw)
+                }
             )
         }
 

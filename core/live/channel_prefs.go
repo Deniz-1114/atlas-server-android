@@ -358,7 +358,7 @@ type SourceChoice struct {
 	Label string `json:"label"`
 	URL   string `json:"url"`
 	// Pinned marks the URL the user chose for this channel.
-	Pinned bool `json:"pinned,omitempty"`
+	Pinned bool `json:"pinned"`
 }
 
 // ChannelSourceChoices lists every stream URL a channel carries, de-duplicated and

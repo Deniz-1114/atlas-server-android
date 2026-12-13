@@ -528,12 +528,39 @@ func noteClientRequest(r *http.Request) {
 	}
 	channelName := ""
 	if channelID != "" {
-		if ch := live.FindChannel(r.Context(), channelID); ch != nil {
-			channelID = ch.ID
-			channelName = ch.Name
-		}
+		channelName = cachedChannelName(r.Context(), channelID, &channelID)
 	}
 	live.NoteClientRequest(ip, r.UserAgent(), path, channelID, channelName)
+}
+
+// Channel names for the client log are memoised: a player asks for a segment
+// every few seconds and the id->name lookup walks the whole catalog, which is
+// far too much work to repeat per segment.
+var (
+	clientChannelNamesMu sync.Mutex
+	clientChannelNames   = make(map[string]string, 64)
+)
+
+func cachedChannelName(ctx context.Context, id string, canonical *string) string {
+	clientChannelNamesMu.Lock()
+	name, ok := clientChannelNames[id]
+	clientChannelNamesMu.Unlock()
+	if ok {
+		return name
+	}
+	var found string
+	if ch := live.FindChannel(ctx, id); ch != nil {
+		if canonical != nil {
+			*canonical = ch.ID
+		}
+		found = ch.Name
+	}
+	clientChannelNamesMu.Lock()
+	if len(clientChannelNames) < 512 {
+		clientChannelNames[id] = found
+	}
+	clientChannelNamesMu.Unlock()
+	return found
 }
 
 // clientIPFromRequest prefers the proxied address when the server sits behind

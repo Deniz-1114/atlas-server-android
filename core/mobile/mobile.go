@@ -395,6 +395,33 @@ func GetSchedulerStatus() string {
 	return string(raw)
 }
 
+// GetChannelPrefs returns every stored channel override as JSON, keyed by
+// channel id. The app needs the whole map so pinning a source does not wipe the
+// channel's other overrides.
+func GetChannelPrefs(dataDir string) string {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	raw, err := json.Marshal(live.GetChannelPrefs())
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// SetChannelPref stores one channel's overrides from a JSON live.ChannelPref.
+func SetChannelPref(dataDir string, channelID string, prefJSON string) error {
+	if strings.TrimSpace(dataDir) != "" {
+		live.SetDataDir(dataDir)
+	}
+	var pref live.ChannelPref
+	if err := json.Unmarshal([]byte(prefJSON), &pref); err != nil {
+		return fmt.Errorf("invalid channel pref: %w", err)
+	}
+	_, err := live.UpdateChannelPref(channelID, pref)
+	return err
+}
+
 // GetChannelPrefsSummary returns counts of hidden, favorite, renamed, and regrouped channels as JSON.
 func GetChannelPrefsSummary(dataDir string) string {
 	if strings.TrimSpace(dataDir) != "" {
