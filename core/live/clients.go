@@ -187,20 +187,30 @@ func GetClientsSnapshot() ClientsSnapshot {
 	now := time.Now()
 	clientsMu.Lock()
 	pruneClientsLocked(now)
-	out := make([]ClientSession, 0, len(clientSessions))
+	type seenClient struct {
+		session  ClientSession
+		lastSeen time.Time
+	}
+	seen := make([]seenClient, 0, len(clientSessions))
 	for _, entry := range clientSessions {
 		s := entry.session
 		s.Active = now.Sub(entry.lastSeen) <= clientActiveWindow
-		out = append(out, s)
+		seen = append(seen, seenClient{session: s, lastSeen: entry.lastSeen})
 	}
 	clientsMu.Unlock()
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Active != out[j].Active {
-			return out[i].Active
+	// Order by the precise timestamp, not the unix-seconds field: two players that
+	// asked in the same second would otherwise come back in map order.
+	sort.Slice(seen, func(i, j int) bool {
+		if seen[i].session.Active != seen[j].session.Active {
+			return seen[i].session.Active
 		}
-		return out[i].LastSeen > out[j].LastSeen
+		return seen[i].lastSeen.After(seen[j].lastSeen)
 	})
+	out := make([]ClientSession, 0, len(seen))
+	for _, sc := range seen {
+		out = append(out, sc.session)
+	}
 
 	snap := ClientsSnapshot{
 		TotalCount: len(out),

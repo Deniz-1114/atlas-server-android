@@ -1248,7 +1248,7 @@ func (h *Handler) HandleLiveM3U(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			label := strings.ReplaceAll(cleanTitle+" · "+mirror.Label, ",", " ")
-			mirrorURL := fmt.Sprintf("%s/live/stream?id=%s&src=%s", baseURL, url.QueryEscape(ch.ID), url.QueryEscape(idx))
+			mirrorURL := fmt.Sprintf("%s/live/stream?id=%s&src=%s", baseURL, url.QueryEscape(ch.ID), strconv.Itoa(idx))
 			sb.WriteString(fmt.Sprintf("#EXTINF:-1 tvg-id=\"%s_%d\" tvg-name=\"%s\" tvg-logo=\"%s\" group-title=\"%s\",%s\n%s\n",
 				strings.TrimPrefix(ch.ID, "tv:"), idx+1, label, logoURL, groupLabel, label, mirrorURL))
 		}
