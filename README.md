@@ -58,6 +58,20 @@ When bound to `http://<device-ip>:8085`:
 
 ---
 
+## Connecting from Stremio
+
+Atlas Server exposes a Stremio addon manifest at:
+
+```text
+http://<device-ip>:8085/stremio/manifest.json
+```
+
+In Stremio, install it using **Add-ons → Install from URL**. Use the HTTPS URL instead when TLS is enabled. The addon exposes Atlas live TV (including favorites, channel groups, pinned/alternate sources), TMDB movie/series/anime catalogs and search, episode listings, the configured local video/audio library, and enabled internet-radio stations. VOD playback uses Atlas's multi-provider resolver and exposes automatic/provider-specific choices, audio/quality preferences, and Turkish/English subtitle tracks when providers have them.
+
+Stremio is a read-and-play addon protocol: server lifecycle controls, settings, playlist editing, media uploads/deletion, client monitoring, backups, and log management remain in the Atlas Server app or web UI.
+
+---
+
 ## Connecting from Atlas (`atlas-android`)
 
 1. Start **Atlas Server** on your spare Android phone, tablet, or TV box.

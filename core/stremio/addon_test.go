@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"anthology-dav/live"
+	"anthology-dav/media"
 )
 
 // manifest must declare the three resources Stremio calls and only claim an EPG
@@ -30,14 +31,29 @@ func TestManifestShape(t *testing.T) {
 	if m.ID == "" || m.Name == "" || m.Version == "" {
 		t.Fatalf("manifest missing identity fields: %+v", m)
 	}
-	if len(m.Types) != 1 || m.Types[0] != "tv" {
-		t.Fatalf("expected the tv type only, got %v", m.Types)
+	if len(m.Types) < 5 {
+		t.Fatalf("expected live TV, VOD, anime and local media types, got %v", m.Types)
 	}
-	if len(m.Catalogs) != 1 || m.Catalogs[0].ID != catalogID {
-		t.Fatalf("unexpected catalogs: %+v", m.Catalogs)
+	catalogIDs := make(map[string]bool)
+	for _, c := range m.Catalogs {
+		catalogIDs[c.ID] = true
+	}
+	for _, id := range []string{catalogLive, catalogFavorites, catalogRadio, catalogMoviePop, catalogSeriesPop, catalogAnimePop, catalogLocalVideo, catalogLocalAudio} {
+		if !catalogIDs[id] {
+			t.Errorf("manifest is missing catalog %q", id)
+		}
 	}
 	if m.BehaviorHints.EPGProvider {
 		t.Fatal("a playlist-only live catalog must not claim epgProvider")
+	}
+	hasSubtitleResource := false
+	for _, resource := range m.Resources {
+		if item, ok := resource.(map[string]interface{}); ok && item["name"] == "subtitles" {
+			hasSubtitleResource = true
+		}
+	}
+	if !hasSubtitleResource {
+		t.Fatal("manifest should expose the subtitle resource for VOD")
 	}
 	// A catalog of hundreds of channels is unusable without search.
 	foundSearch := false
@@ -71,6 +87,53 @@ func TestStreamUnknownChannelIsEmptyList(t *testing.T) {
 	}
 	if len(body.Streams) != 0 {
 		t.Fatalf("expected no streams, got %d", len(body.Streams))
+	}
+}
+
+func TestItemRefsCoverLiveVODAndEpisodes(t *testing.T) {
+	cases := []struct {
+		raw, kind, id   string
+		season, episode int
+	}{
+		{"atlas:live:TRT1.tr.json", "live", "TRT1.tr", 0, 0},
+		{"atlas:movie:550.json", "movie", "550", 0, 0},
+		{"atlas:series:1396:2:3.json", "series", "1396", 2, 3},
+		{"atlas:anime:21:1:8", "anime", "21", 1, 8},
+		{"atlas:radio:station-1.json", "radio", "station-1", 0, 0},
+		{"atlas:media:file-1.json", "media", "file-1", 0, 0},
+	}
+	for _, tc := range cases {
+		got := parseItemRef(tc.raw)
+		if got.Kind != tc.kind || got.ID != tc.id || got.Season != tc.season || got.Episode != tc.episode {
+			t.Errorf("parseItemRef(%q) = %+v", tc.raw, got)
+		}
+	}
+}
+
+func TestMalformedResourceIDsReturnEmptyProtocolPayloads(t *testing.T) {
+	for _, tc := range []struct{ path, key string }{
+		{"/meta/movie/not-an-atlas-id.json", "meta"},
+		{"/stream/movie/not-an-atlas-id.json", "streams"},
+		{"/subtitles/movie/not-an-atlas-id.json", "subtitles"},
+	} {
+		rec := httptest.NewRecorder()
+		NewHandler("").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Errorf("%s invalid JSON: %v", tc.path, err)
+			continue
+		}
+		if _, ok := body[tc.key]; !ok {
+			t.Errorf("%s omitted %q response key", tc.path, tc.key)
+		}
+	}
+}
+
+func TestLocalMediaUsesStremioTypeCompatibleWithItsCatalog(t *testing.T) {
+	video := localMediaToPreview(media.Item{ID: "v1", Name: "movie.mp4", Kind: "video"})
+	audio := localMediaToPreview(media.Item{ID: "a1", Name: "song.mp3", Kind: "audio"})
+	if video.Type != "movie" || audio.Type != otherType {
+		t.Fatalf("unexpected local media types: video=%q audio=%q", video.Type, audio.Type)
 	}
 }
 
@@ -162,6 +225,8 @@ func TestResourceRoutesWorkFromBothMounts(t *testing.T) {
 		"/stremio/catalog/tv/atlas-live.json",
 		"/meta/tv/atlas:no-such.json",
 		"/stremio/meta/tv/atlas:no-such.json",
+		"/subtitles/movie/not-an-atlas-id.json",
+		"/stremio/subtitles/movie/not-an-atlas-id.json",
 		"/stream/tv/atlas:no-such.json",
 		"/stremio/stream/tv/atlas:no-such.json",
 		"/stream/tv/atlas:78TV.bg.json",
