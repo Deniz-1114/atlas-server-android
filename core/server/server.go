@@ -23,6 +23,7 @@ import (
 	"anthology-dav/providers"
 	"anthology-dav/stream"
 	"anthology-dav/vfs"
+	"anthology-dav/stremio"
 	"anthology-dav/web"
 )
 
@@ -254,6 +255,16 @@ func Start(opts Options) (*Instance, error) {
 	mux.HandleFunc("/media/file/", webHandler.HandleMediaFile)
 	mux.HandleFunc("/radio.m3u", webHandler.HandleRadioM3U)
 	mux.HandleFunc("/radio.m3u8", webHandler.HandleRadioM3U)
+
+	// Stremio addon (manifest, catalog, meta, stream). Stremio renders the stream
+	// resource as a picker, which is how a TV viewer switches between a channel's
+	// sources — something an M3U playlist cannot express.
+	stremioHandler := stremio.NewHandler(cfg.BaseURL)
+	mux.HandleFunc("/stremio/", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/stremio")
+		stremioHandler.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/manifest.json", stremioHandler.ServeHTTP)
 
 	// API endpoints
 	mux.HandleFunc("/api/", webHandler.HandleAPI)
