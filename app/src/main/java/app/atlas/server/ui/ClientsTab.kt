@@ -159,12 +159,14 @@ private fun ClientSection(title: String, clients: List<ClientSession>) {
 @Composable
 private fun ClientRow(client: ClientSession) {
     val colors = AtlasThemeTokens.colors
+    // Hoisted: stringResource is composable, and ifBlank's lambda is not.
+    val unknownClient = stringResource(R.string.clients_unknown)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = listOfNotNull(
-                        client.client.ifBlank { stringResource(R.string.clients_unknown) },
+                        client.client.ifBlank { unknownClient },
                         client.platform.takeIf { it.isNotBlank() }
                     ).joinToString(" · "),
                     color = if (client.active) colors.textPrimary else colors.textSecondary,

@@ -61,6 +61,7 @@ internal fun ChannelSourcesDialog(
 ) {
     val colors = AtlasThemeTokens.colors
     val pinned = sources.firstOrNull { it.pinned }
+    val title = channelName.ifBlank { stringResource(R.string.sources_title) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -79,7 +80,7 @@ internal fun ChannelSourcesDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = channelName.ifBlank { stringResource(R.string.sources_title) },
+                            text = title,
                             color = colors.textPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -181,6 +182,7 @@ private fun SourceRow(
     onClick: () -> Unit
 ) {
     val colors = AtlasThemeTokens.colors
+    val fallbackLabel = stringResource(R.string.sources_fallback_label)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -213,7 +215,7 @@ private fun SourceRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = source.label.ifBlank { stringResource(R.string.sources_fallback_label) },
+                text = source.label.ifBlank { fallbackLabel },
                 color = colors.textPrimary,
                 fontSize = 13.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
