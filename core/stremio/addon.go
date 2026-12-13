@@ -106,7 +106,26 @@ type Stream struct {
 	Title       string `json:"title,omitempty"`
 	URL         string `json:"url,omitempty"`
 	Description string `json:"description,omitempty"`
+	// BehaviorHints tells Stremio how to play this. Live TV is an HLS stream
+	// proxied over plain HTTP on the LAN, which is neither "web ready" (not MP4,
+	// not HTTPS) nor something the player should try to sniff first.
+	BehaviorHints *StreamBehaviorHints `json:"behaviorHints,omitempty"`
 }
+
+// StreamBehaviorHints mirrors Stremio's stream behaviorHints object.
+type StreamBehaviorHints struct {
+	// NotWebReady marks a stream that Stremio's built-in web player would choke
+	// on: non-HTTPS and/or not MP4. Without it Stremio hands an http:// HLS URL
+	// to a page served over https, and the browser blocks it as mixed content.
+	NotWebReady bool `json:"notWebReady,omitempty"`
+	// ProxyHeaders asks Stremio's own streaming server to re-serve the URL, which
+	// is how a mixed-content-blocked stream still plays.
+	ProxyHeaders *ProxyHeaders `json:"proxyHeaders,omitempty"`
+}
+
+// ProxyHeaders is empty on purpose: Stremio only checks that the object exists.
+// An empty object means "proxy this, add no extra headers".
+type ProxyHeaders struct{}
 
 // Manifest returns the addon manifest.
 func (h *Handler) Manifest() Manifest {
@@ -153,6 +172,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parts := strings.Split(path, "/")
+	// The addon can be mounted two ways, and both must work:
+	//   /stremio/catalog/tv/...  — the prefix, used when the manifest URL carries it
+	//   /catalog/tv/...          — the root, used when the manifest was installed as
+	//                              /manifest.json, because Stremio resolves every
+	//                              other resource relative to the manifest's own URL.
+	// Getting this wrong is invisible until install: the manifest loads and the
+	// catalogs 404.
+	if len(parts) > 0 && parts[0] == "stremio" {
+		parts = parts[1:]
+	}
+	if len(parts) == 0 {
+		h.writeJSON(w, map[string]string{"error": "unknown addon route"})
+		return
+	}
 	// Expected: {resource}/{type}/{id...}. The id may itself contain ":" but not
 	// "/", so three parts is the normal case; catalog adds a 4th (extra args).
 	if len(parts) < 2 {
@@ -262,10 +295,11 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request, path []st
 	// because /live/stream walks the candidates if the first fails.
 	primary := fmt.Sprintf("%s/live/stream?id=%s", base, url.QueryEscape(ch.ID))
 	streams = append(streams, Stream{
-		Name:        "Atlas",
-		Title:       fmt.Sprintf("Otomatik · %s", firstNonEmpty(ch.Name, rawID)),
-		URL:         primary,
-		Description: "Sunucunun seçtiği kaynak (biri düşerse sıradakine geçer)",
+		Name:          "Atlas",
+		Title:         fmt.Sprintf("Otomatik · %s", firstNonEmpty(ch.Name, rawID)),
+		URL:           primary,
+		Description:   "Sunucunun seçtiği kaynak (biri düşerse sıradakine geçer)",
+		BehaviorHints: liveStreamHints(),
 	})
 
 	// One entry per source, addressed by index so the URLs stay on this server.
@@ -279,14 +313,26 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request, path []st
 			title = "📌 " + label
 		}
 		streams = append(streams, Stream{
-			Name:        label,
-			Title:       title,
-			URL:         fmt.Sprintf("%s/live/stream?id=%s&src=%d", base, url.QueryEscape(ch.ID), idx),
-			Description: hostOf(choice.URL),
+			Name:          label,
+			Title:         title,
+			URL:           fmt.Sprintf("%s/live/stream?id=%s&src=%d", base, url.QueryEscape(ch.ID), idx),
+			Description:   hostOf(choice.URL),
+			BehaviorHints: liveStreamHints(),
 		})
 	}
 
 	h.writeJSON(w, map[string]any{"streams": streams})
+}
+
+// liveStreamHints marks every stream this addon returns. They are all HLS behind
+// plain HTTP on the LAN: a web page served over https will not fetch that, so
+// Stremio must treat them as not-web-ready and proxy them through its own
+// streaming server instead of handing the URL to the browser.
+func liveStreamHints() *StreamBehaviorHints {
+	return &StreamBehaviorHints{
+		NotWebReady:  true,
+		ProxyHeaders: &ProxyHeaders{},
+	}
 }
 
 // originFor resolves the origin Stremio must use to reach this server. A player
