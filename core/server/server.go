@@ -231,6 +231,12 @@ func Start(opts Options) (*Instance, error) {
 		authedDavHandler.ServeHTTP(w, r.WithContext(ctx))
 	})
 
+	// Stremio addon (manifest, catalog, meta, stream). Stremio renders the stream
+	// resource as a picker, which is how a TV viewer switches between a channel's
+	// sources — something an M3U playlist cannot express. Declared here because the
+	// /stream/ handler below dispatches to it.
+	stremioHandler := stremio.NewHandler(cfg.BaseURL)
+
 	// Stream and resolver endpoints
 	mux.HandleFunc("/stream/resolve", multiResolver.HandleResolve)
 	mux.HandleFunc("/stream/", func(w http.ResponseWriter, r *http.Request) {
@@ -266,18 +272,15 @@ func Start(opts Options) (*Instance, error) {
 	mux.HandleFunc("/radio.m3u", webHandler.HandleRadioM3U)
 	mux.HandleFunc("/radio.m3u8", webHandler.HandleRadioM3U)
 
-	// Stremio addon (manifest, catalog, meta, stream). Stremio renders the stream
-	// resource as a picker, which is how a TV viewer switches between a channel's
-	// sources — something an M3U playlist cannot express.
-	stremioHandler := stremio.NewHandler(cfg.BaseURL)
+	// Both mounts are needed. Stremio resolves every resource relative to the URL
+	// the manifest was installed from: from /stremio/manifest.json it asks for
+	// /stremio/catalog/..., and from /manifest.json it asks for /catalog/.... A
+	// manifest that loads and then 404s its catalogs looks like a CORS failure in
+	// the browser, because a 404 body carries no Access-Control-Allow-Origin.
 	mux.HandleFunc("/stremio/", func(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, "/stremio")
 		stremioHandler.ServeHTTP(w, r)
 	})
-	// The manifest is the addon root: Stremio resolves /catalog, /meta and /stream
-	// relative to whichever URL the manifest was installed from. /stream/ is
-	// already the media proxy, so the addon's stream resource has to live under a
-	// path of its own and the client is told about it through the manifest URL.
 	mux.HandleFunc("/manifest.json", stremioHandler.ServeHTTP)
 	mux.HandleFunc("/catalog/", stremioHandler.ServeHTTP)
 	mux.HandleFunc("/meta/", stremioHandler.ServeHTTP)
