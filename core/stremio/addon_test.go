@@ -164,6 +164,7 @@ func TestResourceRoutesWorkFromBothMounts(t *testing.T) {
 		"/stremio/meta/tv/atlas:no-such.json",
 		"/stream/tv/atlas:no-such.json",
 		"/stremio/stream/tv/atlas:no-such.json",
+		"/stream/tv/atlas:78TV.bg.json",
 	}
 	for _, path := range paths {
 		rec := httptest.NewRecorder()
