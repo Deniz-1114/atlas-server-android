@@ -280,9 +280,7 @@ func resolveBGTVStream(ctx context.Context, client *http.Client, pageURL string,
 		return "", errNotBGTVPage
 	}
 	// Cache per site: the same channel id on two sites is two different streams.
-	// Include the host as well as the scraper id: the old .online domain and
-	// the current .us domain may publish different signed URLs for the same slug.
-	cacheKey := profile.ID + ":" + hostOf(profile.Host) + ":" + slug
+	cacheKey := profile.ID + ":" + slug
 
 	now := time.Now()
 	if !force {

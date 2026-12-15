@@ -60,6 +60,7 @@ func TestBGSlugExtraction(t *testing.T) {
 		{"seirsanduk .us page", seir, "https://www.seirsanduk.us/btv-online", "btv", true},
 		{"seirsanduk .us player", seir, "https://www.seirsanduk.us/?id=btv", "btv", true},
 		{"seirsanduk .us trailing slash", seir, "https://www.seirsanduk.us/diema-sport-online/", "diema-sport", true},
+		{"legacy .online page", seir, "https://www.seirsanduk.online/btv-online", "btv", true},
 		{"wrong host", seir, "https://example.com/btv-online", "", false},
 		{"not a channel page", seir, "https://www.seirsanduk.online/", "", false},
 		{"garbage", seir, "not a url", "", false},
@@ -79,8 +80,8 @@ func TestBGSiteForURLRouting(t *testing.T) {
 	if p := bgSiteForURL("https://www.seirsanduk.us/btv-online"); p == nil || p.Host != "https://www.seirsanduk.us" {
 		t.Fatalf("current seirsanduk page routed to %v", p)
 	}
-	if p := bgSiteForURL("https://www.seirsanduk.online/btv-online"); p == nil || p.Host != "https://www.seirsanduk.online" {
-		t.Fatalf("legacy seirsanduk page routed to %v", p)
+	if p := bgSiteForURL("https://www.seirsanduk.online/btv-online"); p == nil || p.Host != "https://www.seirsanduk.us" {
+		t.Fatalf("legacy seirsanduk page did not route to the current profile: %v", p)
 	}
 	if p := bgSiteForURL("https://www.youtube.com/watch?v=x"); p != nil {
 		t.Fatalf("unrelated host must not route, got %s", p.ID)
