@@ -18,8 +18,7 @@ import (
 	"anthology-dav/providers"
 )
 
-// Bulgarian live TV from Seir Sanduk. The current primary host is seirsanduk.us;
-// legacy seirsanduk.online channel URLs remain supported through the site profiles.
+// Bulgarian live TV from Seir Sanduk, currently served from seirsanduk.us.
 //
 // The site exposes two different URLs per channel and they are not interchangeable:
 //
@@ -246,7 +245,7 @@ func seirsandukChannelID(raw string) (string, bool) {
 func isBGTVHost(host string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	switch host {
-	case "www.seirsanduk.us", "seirsanduk.us", "www.seirsanduk.online", "seirsanduk.online":
+	case "www.seirsanduk.us", "seirsanduk.us":
 		return true
 	default:
 		return false

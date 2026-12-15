@@ -77,11 +77,7 @@ func TestSeirsandukChannelIDAcceptsBothPageForms(t *testing.T) {
 		{"https://seirsanduk.us/nova-hd-online/", "nova-hd", true},
 		{"https://www.seirsanduk.us/?id=hd-bnt-1-hd", "hd-bnt-1-hd", true},
 		{"http://seirsanduk.us/?id=btv-hd", "btv-hd", true},
-		{"https://www.seirsanduk.online/hd-bnt-1-hd-online", "hd-bnt-1-hd", true},
-		{"https://www.seirsanduk.online/?id=btv-hd", "btv-hd", true},
 		{"https://example.com/nova-hd-online", "", false},
-		{"https://www.seirsanduk.online/", "", false},
-		{"https://www.seirsanduk.online/index.php", "", false},
 	}
 	for _, tc := range cases {
 		got, ok := seirsandukChannelID(tc.url)
@@ -165,11 +161,11 @@ func TestNormaliseBGTVStreamURL(t *testing.T) {
 // and a relative path with no page is not usable.
 func TestBGFirstStreamResolvesRelativeManifest(t *testing.T) {
 	body := []byte(`<script>var p={file:"/live/btv/index.m3u8?e=5&hash=z"};</script>`)
-	got, err := firstBGTVStreamInPage(body, "https://www.seirsanduk.online/?id=btv")
+	got, err := firstBGTVStreamInPage(body, "https://www.seirsanduk.us/?id=btv")
 	if err != nil {
 		t.Fatalf("relative manifest not resolved: %v", err)
 	}
-	if got != "https://www.seirsanduk.online/live/btv/index.m3u8?e=5&hash=z" {
+	if got != "https://www.seirsanduk.us/live/btv/index.m3u8?e=5&hash=z" {
 		t.Errorf("resolved stream = %q", got)
 	}
 	if _, err := firstBGTVStreamIn(body); err == nil {
@@ -220,7 +216,7 @@ func TestBGTVSignedURLCacheRenewsBeforeExpiry(t *testing.T) {
 
 func TestBGTVListCacheServesWithinTTL(t *testing.T) {
 	resetBGTVState()
-	bgTVListStore("#EXTM3U\n#EXTINF:-1,Kanal\nhttps://www.seirsanduk.online/kanal-online\n")
+	bgTVListStore("#EXTM3U\n#EXTINF:-1,Kanal\nhttps://www.seirsanduk.us/kanal-online\n")
 	if _, ok := bgTVListSnapshot(false); !ok {
 		t.Fatal("freshly stored channel list should be served from cache")
 	}
