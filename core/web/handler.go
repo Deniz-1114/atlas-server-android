@@ -6401,7 +6401,7 @@ const material3HTML = `<!DOCTYPE html>
       freetv_tr: { title: 'Free-TV · Turkey', sub: 'playlist_turkey.m3u8 — resmi TRT yayınları' },
       freetv_az: { title: 'Free-TV · Azerbaijan', sub: 'playlist_azerbaijan.m3u8 — CBC Sport, AZTV, İctimai TV' },
       iptv_org_az: { title: 'iptv-org · Azerbaijan', sub: 'streams/az.m3u — ek Azerbaycan FTA yayınları' },
-      bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand' }
+      bgtv_seirsanduk: { title: 'BG Live TV · Seirsanduk', sub: 'Seir Sanduk (.us) — ~65 BG channels, signed HLS links renewed on demand' }
     };
 
     var liveEpgMap = {};

@@ -9,7 +9,7 @@ func TestBGAnchorGroupArity(t *testing.T) {
 	// groups, else group 1. Verify each profile actually matches its own
 	// listing markup with the arity we assumed.
 	samples := map[string]string{
-		bgTVScraperID: `<a href="https://www.seirsanduk.online/btv-online">x</a>`,
+		bgTVScraperID: `<a href="https://www.seirsanduk.us/btv-online">x</a>`,
 	}
 	for id, s := range samples {
 		p := bgSiteByID(id)

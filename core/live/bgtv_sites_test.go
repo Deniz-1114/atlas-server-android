@@ -39,10 +39,10 @@ func TestBGProfileURLs(t *testing.T) {
 	if seir == nil {
 		t.Fatal("seirsanduk profile missing")
 	}
-	if got := seir.pageURL("btv"); got != "https://www.seirsanduk.online/btv-online" {
+	if got := seir.pageURL("btv"); got != "https://www.seirsanduk.us/btv-online" {
 		t.Fatalf("seirsanduk page url: %s", got)
 	}
-	if got := seir.playerURL("btv"); got != "https://www.seirsanduk.online/?id=btv" {
+	if got := seir.playerURL("btv"); got != "https://www.seirsanduk.us/?id=btv" {
 		t.Fatalf("seirsanduk player url: %s", got)
 	}
 }
@@ -57,9 +57,9 @@ func TestBGSlugExtraction(t *testing.T) {
 		want    string
 		ok      bool
 	}{
-		{"seirsanduk page", seir, "https://www.seirsanduk.online/btv-online", "btv", true},
-		{"seirsanduk player", seir, "https://www.seirsanduk.online/?id=btv", "btv", true},
-		{"seirsanduk trailing slash", seir, "https://www.seirsanduk.online/diema-sport-online/", "diema-sport", true},
+		{"seirsanduk .us page", seir, "https://www.seirsanduk.us/btv-online", "btv", true},
+		{"seirsanduk .us player", seir, "https://www.seirsanduk.us/?id=btv", "btv", true},
+		{"seirsanduk .us trailing slash", seir, "https://www.seirsanduk.us/diema-sport-online/", "diema-sport", true},
 		{"wrong host", seir, "https://example.com/btv-online", "", false},
 		{"not a channel page", seir, "https://www.seirsanduk.online/", "", false},
 		{"garbage", seir, "not a url", "", false},
@@ -76,8 +76,11 @@ func TestBGSiteForURLRouting(t *testing.T) {
 	// A page URL must route to its own site, and a URL we do not own must route
 	// nowhere at all: that is the bug class that made channels play another
 	// channel's stream.
-	if p := bgSiteForURL("https://www.seirsanduk.online/btv-online"); p == nil || p.ID != bgTVScraperID {
-		t.Fatalf("seirsanduk page routed to %v", p)
+	if p := bgSiteForURL("https://www.seirsanduk.us/btv-online"); p == nil || p.Host != "https://www.seirsanduk.us" {
+		t.Fatalf("current seirsanduk page routed to %v", p)
+	}
+	if p := bgSiteForURL("https://www.seirsanduk.online/btv-online"); p == nil || p.Host != "https://www.seirsanduk.online" {
+		t.Fatalf("legacy seirsanduk page routed to %v", p)
 	}
 	if p := bgSiteForURL("https://www.youtube.com/watch?v=x"); p != nil {
 		t.Fatalf("unrelated host must not route, got %s", p.ID)
@@ -93,13 +96,13 @@ func TestBGSiteForURLRouting(t *testing.T) {
 func TestBGListParsingSeirsandukShape(t *testing.T) {
 	// The original pattern captures the slug in group 2 and the HTML in 3;
 	// guard that the shared parser still handles that arity.
-	html := `<a href="https://www.seirsanduk.online/btv-online"><img src="/i/btv.png">bTV</a>`
+	html := `<a href="https://www.seirsanduk.us/btv-online"><img src="/i/btv.png">bTV</a>`
 	profile := bgSiteByID(bgTVScraperID)
 	got := parseBGTVSiteList([]byte(html), profile)
 	if !strings.Contains(got, "tvg-id=\"bgtv_seirsanduk_btv\"") {
 		t.Fatalf("seirsanduk-shaped anchors broke:\n%s", got)
 	}
-	if !strings.Contains(got, "https://www.seirsanduk.online/btv-online") {
+	if !strings.Contains(got, "https://www.seirsanduk.us/btv-online") {
 		t.Fatalf("page url wrong:\n%s", got)
 	}
 }
@@ -156,4 +159,3 @@ func TestBGAnchorPatternsAreValid(t *testing.T) {
 		}
 	}
 }
-

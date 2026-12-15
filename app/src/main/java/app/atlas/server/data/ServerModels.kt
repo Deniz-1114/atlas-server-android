@@ -148,7 +148,7 @@ val BUILTIN_PLAYLIST_PRESETS = listOf(
     BuiltinPlaylistPreset(
         id = "bgtv_seirsanduk",
         title = "BG Live TV · Seirsanduk",
-        subtitle = "seirsanduk.online — ~65 BG channels, signed HLS links renewed on demand",
+        subtitle = "Seir Sanduk (.us) — ~65 BG channels, signed HLS links renewed on demand",
         defaultEnabled = true
     )
 )

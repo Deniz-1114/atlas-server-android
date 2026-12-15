@@ -3,7 +3,7 @@ package live
 // Bulgarian live TV "sites": the shape shared by the BG streaming portals we
 // scrape.
 //
-// seirsanduk.online is a CMS of this shape. A channel is identified by a slug
+// Seir Sanduk uses this CMS shape. A channel is identified by a slug
 // and is reachable at two different places:
 //
 //	the public page   https://<site>/watch-tv/<id>/<slug>-online   (seirsanduk: /<slug>-online)
@@ -52,10 +52,25 @@ type bgSiteProfile struct {
 
 var bgSites = []bgSiteProfile{
 	{
-		ID:      "bgtv_seirsanduk",
-		Label:   "BG Live TV · Seirsanduk",
-		Group:   "Bulgaria",
-		Host:    "https://www.seirsanduk.online",
+		ID:       "bgtv_seirsanduk",
+		Label:    "BG Live TV · Seirsanduk",
+		Group:    "Bulgaria",
+		Host:     "https://www.seirsanduk.us",
+		ListPath: "/",
+		PagePath: func(slug string) string {
+			return "/" + strings.Trim(slug, "/") + "-online"
+		},
+		PlayerPath: func(slug string) string {
+			return "/?id=" + url.QueryEscape(slug)
+		},
+		AnchorRE: regexp.MustCompile(`(?is)<a\b[^>]*href=["']([^"']*/([a-z0-9-]+)-online/?)[\"'][^>]*>(.*?)</a>`),
+	},
+	{
+		// Keep legacy URLs working for channels already saved from .online.
+		ID:       "bgtv_seirsanduk",
+		Label:    "BG Live TV · Seirsanduk (legacy domain)",
+		Group:    "Bulgaria",
+		Host:     "https://www.seirsanduk.online",
 		ListPath: "/",
 		PagePath: func(slug string) string {
 			return "/" + strings.Trim(slug, "/") + "-online"
