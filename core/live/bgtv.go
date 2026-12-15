@@ -18,12 +18,13 @@ import (
 	"anthology-dav/providers"
 )
 
-// Bulgarian live TV from seirsanduk.online.
+// Bulgarian live TV from Seir Sanduk. The current primary host is seirsanduk.us;
+// legacy seirsanduk.online channel URLs remain supported through the site profiles.
 //
 // The site exposes two different URLs per channel and they are not interchangeable:
 //
-//	https://www.seirsanduk.online/<slug>-online   the public channel page (links only)
-//	https://www.seirsanduk.online/?id=<slug>      the player page, which embeds a
+//	https://www.seirsanduk.us/<slug>-online   the public channel page (links only)
+//	https://www.seirsanduk.us/?id=<slug>      the player page, which embeds a
 //	                                              jwplayer `file:"https://….m3u8?e=…&hash=…"`
 //
 // Only the second one carries a stream, and its URL is a *signed, expiring* CDN link
@@ -37,7 +38,7 @@ import (
 // hjelev/bgtv-stremio, which solves the same problem for Stremio.
 
 const (
-	bgTVUpstream  = "https://www.seirsanduk.online"
+	bgTVUpstream  = "https://www.seirsanduk.us"
 	bgTVReferer   = bgTVUpstream + "/"
 	bgTVUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -243,7 +244,13 @@ func seirsandukChannelID(raw string) (string, bool) {
 }
 
 func isBGTVHost(host string) bool {
-	return strings.EqualFold(host, "www.seirsanduk.online") || strings.EqualFold(host, "seirsanduk.online")
+	host = strings.ToLower(strings.TrimSpace(host))
+	switch host {
+	case "www.seirsanduk.us", "seirsanduk.us", "www.seirsanduk.online", "seirsanduk.online":
+		return true
+	default:
+		return false
+	}
 }
 
 func isBGTVPage(raw string) bool {

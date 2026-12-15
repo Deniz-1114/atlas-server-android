@@ -100,7 +100,7 @@ var builtinPresets = []ExtraSource{
 		Enabled: false,
 	},
 	{
-		// Scrapes seirsanduk.online: ~65 Bulgarian channels whose signed HLS URLs are
+		// Scrapes Seir Sanduk: ~65 Bulgarian channels whose signed HLS URLs are
 		// renewed on demand (see bgtv.go). On by default because it is the only
 		// Bulgarian source that needs no login and covers channels the public
 		// playlists miss.

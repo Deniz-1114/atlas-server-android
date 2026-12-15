@@ -57,8 +57,8 @@ func TestParseBGTVChannelList(t *testing.T) {
 		`tvg-id="bgtv_hd-bnt-1-hd"`,
 		`tvg-name="BNT 1 HD"`,
 		"Nova & News",
-		"https://www.seirsanduk.online/hd-bnt-1-hd-online",
-		`tvg-logo="https://www.seirsanduk.online/images/tvlogo/bnt-1-hd.png"`,
+		"https://www.seirsanduk.us/hd-bnt-1-hd-online",
+		`tvg-logo="https://www.seirsanduk.us/images/tvlogo/bnt-1-hd.png"`,
 		`group-title="Bulgaria"`,
 	} {
 		if !strings.Contains(got, want) {
@@ -73,10 +73,12 @@ func TestSeirsandukChannelIDAcceptsBothPageForms(t *testing.T) {
 		want string
 		ok   bool
 	}{
+		{"https://www.seirsanduk.us/hd-bnt-1-hd-online", "hd-bnt-1-hd", true},
+		{"https://seirsanduk.us/nova-hd-online/", "nova-hd", true},
+		{"https://www.seirsanduk.us/?id=hd-bnt-1-hd", "hd-bnt-1-hd", true},
+		{"http://seirsanduk.us/?id=btv-hd", "btv-hd", true},
 		{"https://www.seirsanduk.online/hd-bnt-1-hd-online", "hd-bnt-1-hd", true},
-		{"https://seirsanduk.online/nova-hd-online/", "nova-hd", true},
-		{"https://www.seirsanduk.online/?id=hd-bnt-1-hd", "hd-bnt-1-hd", true},
-		{"http://seirsanduk.online/?id=btv-hd", "btv-hd", true},
+		{"https://www.seirsanduk.online/?id=btv-hd", "btv-hd", true},
 		{"https://example.com/nova-hd-online", "", false},
 		{"https://www.seirsanduk.online/", "", false},
 		{"https://www.seirsanduk.online/index.php", "", false},
