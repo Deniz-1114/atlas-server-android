@@ -39,8 +39,6 @@ type bgSiteProfile struct {
 	Host string
 	// CDNHost serves the player page, when it differs from Host.
 	CDNHost string
-	// AliasHosts are legacy hostnames for this same site profile.
-	AliasHosts []string
 	// PagePath builds the public channel page path for a slug.
 	PagePath func(slug string) string
 	// PlayerPath builds the player page path for a slug.
@@ -58,7 +56,6 @@ var bgSites = []bgSiteProfile{
 		Label:      "BG Live TV · Seirsanduk",
 		Group:      "Bulgaria",
 		Host:       "https://www.seirsanduk.us",
-		AliasHosts: []string{"https://www.seirsanduk.online", "https://seirsanduk.online"},
 		ListPath:   "/",
 		PagePath: func(slug string) string {
 			return "/" + strings.Trim(slug, "/") + "-online"
@@ -205,7 +202,7 @@ func (p *bgSiteProfile) slugFromPageURL(raw string) (string, bool) {
 // bgHostMatches reports whether host belongs to the profile.
 func bgHostMatches(p *bgSiteProfile, host string) bool {
 	host = strings.ToLower(host)
-	for _, h := range append([]string{p.Host, p.CDNHost}, p.AliasHosts...) {
+	for _, h := range []string{p.Host, p.CDNHost} {
 		if h == "" {
 			continue
 		}
