@@ -85,23 +85,24 @@ For 24/7 operation on a dedicated device, open **Settings -> Battery Optimizatio
 ## Building from Source
 
 ### GitHub Actions (Automatic)
-The workflow in `.github/workflows/build-apk.yml` runs Go & Android unit tests, compiles `anthologycore.aar` with `gomobile`, computes monotonic per-ABI `versionCode` / `versionName` values (`v1.2.3` → `102030+`; branch builds → `1.2.1-ci.<run>`), and builds **split-ABI** (`arm64-v8a`, `armeabi-v7a`) plus **universal** Release APKs (and a universal Debug APK):
+The workflow in `.github/workflows/build-apk.yml` runs Go & Android unit tests, downloads the latest `anthologycore.aar` from the public `Deniz-1114/atlas-server` GitHub Release and verifies its SHA-256 digest, computes monotonic per-ABI `versionCode` / `versionName` values (`v1.2.3` → `102030+`; branch builds → `1.2.1-ci.<run>`), and builds **split-ABI** (`arm64-v8a`, `armeabi-v7a`) plus **universal** Release APKs (and a universal Debug APK):
 - **Push to `main` / Pull Requests / Manual trigger**: Uploads `atlas-server-android-apks` as a workflow artifact.
 - **Push a version tag** (e.g. `git tag v1.2.1 && git push origin v1.2.1`): Publishes the APKs to **GitHub Releases**.
 - **Optional persistent release signing**: Add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` so release APKs are signed with your own keystore for seamless in-place upgrades. Without those secrets, CI falls back to debug signing automatically.
 
 ### Local Build Requirements
 - JDK 17
-- Go 1.26+ with `gomobile` and `gobind`
-- Android SDK (API 35) & Android NDK (r27+)
-- Gradle 8.11+
+- Go 1.26+ (for Go tests)
+- Android SDK (API 35) & Gradle 8.11+
+- GitHub CLI (`gh`) to download the server AAR
 
 ```bash
-cd core
-gomobile bind -v -androidapi 24 -target=android/arm64,android/arm -ldflags="-s -w" -o ../app/libs/anthologycore.aar ./mobile
-cd ..
+mkdir -p app/libs
+gh release download --repo Deniz-1114/atlas-server --pattern anthologycore.aar --dir app/libs
 gradle testDebugUnitTest assembleRelease
 ```
+
+The Android APK packages the downloaded AAR. Updating the Go server release does not modify an already-installed APK; build and install a new APK to use a newer server version.
 
 ---
 
