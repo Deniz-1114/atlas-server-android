@@ -46,28 +46,88 @@ jobs:
             exit 1
           fi
 
+      - name: Download latest Android server AAR
+        id: server-aar
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import io
+          import json
+          import os
+          import re
+          import urllib.request
+          import zipfile
+          from pathlib import Path
+
+          repo = "Deniz-1114/atlas-server"
+          api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+          request = urllib.request.Request(
+              api_url,
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "AtlasServerAndroid-CI",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              release = json.load(response)
+
+          tag = release.get("tag_name", "")
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              raise SystemExit(f"Latest atlas-server release has an invalid version tag: {tag!r}")
+
+          asset = next(
+              (item for item in release.get("assets", []) if item.get("name") == "anthologycore.aar"),
+              None,
+          )
+          if asset is None:
+              raise SystemExit(f"Release {tag} does not contain anthologycore.aar")
+
+          download_url = asset.get("browser_download_url", "")
+          expected_url = f"https://github.com/{repo}/releases/download/{tag}/anthologycore.aar"
+          if download_url != expected_url:
+              raise SystemExit(f"Unexpected AAR download URL in release metadata: {download_url!r}")
+
+          with urllib.request.urlopen(download_url, timeout=120) as response:
+              aar_bytes = response.read()
+
+          expected_digest = asset.get("digest", "")
+          actual_digest = "sha256:" + hashlib.sha256(aar_bytes).hexdigest()
+          if expected_digest != actual_digest:
+              raise SystemExit(
+                  f"AAR checksum mismatch for {tag}: expected {expected_digest!r}, got {actual_digest}"
+              )
+
+          try:
+              with zipfile.ZipFile(io.BytesIO(aar_bytes)) as aar:
+                  names = set(aar.namelist())
+                  required = {"AndroidManifest.xml", "classes.jar"}
+                  if not required.issubset(names):
+                      raise SystemExit(f"Downloaded file is not a valid Android AAR; missing {required - names}")
+                  for abi in ("arm64-v8a", "armeabi-v7a"):
+                      if not any(name.startswith(f"jni/{abi}/") for name in names):
+                          raise SystemExit(f"AAR {tag} does not include the required {abi} native library")
+                  if aar.testzip() is not None:
+                      raise SystemExit(f"AAR archive for {tag} is corrupt")
+          except zipfile.BadZipFile as error:
+              raise SystemExit(f"Downloaded AAR for {tag} is not a valid ZIP archive: {error}")
+
+          destination = Path("app/libs/anthologycore.aar")
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          destination.write_bytes(aar_bytes)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              env_file.write(f"ATLAS_SERVER_VERSION={tag}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"Bundled Go server AAR: **{tag}** (SHA-256 verified)\n")
+          print(f"Downloaded and verified anthologycore.aar from atlas-server {tag} ({len(aar_bytes):,} bytes)")
+          PY
+
       - name: Set up Android SDK & NDK
         uses: android-actions/setup-android@v4
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
-
-      - name: Install gomobile & gobind
-        run: |
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
-          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
-          NDK_DIR=$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -n 1)
-          echo "ANDROID_NDK_HOME=${NDK_DIR}" >> $GITHUB_ENV
-          echo "Using NDK at ${NDK_DIR}"
-
-      - name: Build anthologycore.aar with gomobile
-        working-directory: core
-        run: |
-          gomobile init
-          go get golang.org/x/mobile/bind
-          mkdir -p ../app/libs
-          gomobile bind -v -androidapi 24 -target=android/arm64,android/arm -ldflags="-s -w" -o ../app/libs/anthologycore.aar ./mobile
-          ls -lh ../app/libs/anthologycore.aar
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -100,6 +160,7 @@ jobs:
           echo "ATLAS_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "ATLAS_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
           echo "Computed version: ${VERSION_NAME} (versionCode=${VERSION_CODE})"
+          echo "Bundled Go server release: ${ATLAS_SERVER_VERSION}"
 
           if [[ -n "${KEYSTORE_B64}" && -n "${KEYSTORE_PASS}" && -n "${KEY_ALIAS}" && -n "${KEY_PASS}" ]]; then
             KS_FILE="${RUNNER_TEMP}/atlas-release.jks"
