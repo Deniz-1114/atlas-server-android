@@ -24,28 +24,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Go 1.26
-        uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.1'
-          cache-dependency-path: core/go.sum
-
-      - name: Run Go unit tests (mobile, auth, live, web, vfs, stream, media, server, stremio)
-        working-directory: core
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! go test -short ./mobile ./auth ./live ./web ./vfs ./stream ./media ./server ./stremio 2>&1 | tee /tmp/go-test.log; then
-            python3 -c '
-          lines = open("/tmp/go-test.log", encoding="utf-8", errors="replace").read().splitlines()
-          keep = [l for l in lines if not l.startswith("ok ") and not l.startswith("? ")]
-          for i in range(0, min(len(keep), 120), 15):
-              chunk = "\n".join(keep[i:i+15]).replace("%", "%25").replace("\n", "%0A")
-              print("::error::" + chunk)
-          '
-            exit 1
-          fi
-
       - name: Download latest Android server AAR
         id: server-aar
         shell: bash

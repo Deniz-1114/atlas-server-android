@@ -1,8 +1,0 @@
-services:
-  - type: web
-    name: anthology-dav
-    runtime: docker
-    plan: free
-    region: frankfurt
-    healthCheckPath: /health
-    autoDeploy: true
