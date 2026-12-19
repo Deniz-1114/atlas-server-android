@@ -85,14 +85,13 @@ For 24/7 operation on a dedicated device, open **Settings -> Battery Optimizatio
 ## Building from Source
 
 ### GitHub Actions (Automatic)
-The workflow in `.github/workflows/build-apk.yml` runs Go & Android unit tests, downloads the latest `anthologycore.aar` from the public `Deniz-1114/atlas-server` GitHub Release and verifies its SHA-256 digest, computes monotonic per-ABI `versionCode` / `versionName` values (`v1.2.3` → `102030+`; branch builds → `1.2.1-ci.<run>`), and builds **split-ABI** (`arm64-v8a`, `armeabi-v7a`) plus **universal** Release APKs (and a universal Debug APK):
+The workflow in `.github/workflows/build-apk.yml` runs Android unit tests, downloads the latest `anthologycore.aar` from the public `Deniz-1114/atlas-server` GitHub Release and verifies its SHA-256 digest, computes per-ABI `versionCode` / `versionName` values, and builds **split-ABI** (`arm64-v8a`, `armeabi-v7a`) plus **universal** Release APKs (and a universal Debug APK):
 - **Push to `main` / Pull Requests / Manual trigger**: Uploads `atlas-server-android-apks` as a workflow artifact.
 - **Push a version tag** (e.g. `git tag v1.2.1 && git push origin v1.2.1`): Publishes the APKs to **GitHub Releases**.
 - **Optional persistent release signing**: Add repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` so release APKs are signed with your own keystore for seamless in-place upgrades. Without those secrets, CI falls back to debug signing automatically.
 
 ### Local Build Requirements
 - JDK 17
-- Go 1.26+ (for Go tests)
 - Android SDK (API 35) & Gradle 8.11+
 - GitHub CLI (`gh`) to download the server AAR
 
@@ -117,8 +116,6 @@ atlas-server-android/
 │       ├── data/                        # Settings DataStore, models, network IP discovery, /health client
 │       ├── service/                     # Foreground service & opt-in boot receiver
 │       └── ui/                          # Simple Status / Streams / Settings / Logs Compose UI & theme
-├── core/                                # Embedded anthology-dav Go engine (from atlas-android)
-│   └── mobile/                          # gomobile bindings (Start/Stop/Auth, uptime, log ring buffer)
 └── .github/workflows/
-    └── build-apk.yml                    # CI workflow for tests, .aar, APKs & GitHub Releases
+    └── build-apk.yml                    # CI workflow for Android tests, server AAR, APKs & GitHub Releases
 ```

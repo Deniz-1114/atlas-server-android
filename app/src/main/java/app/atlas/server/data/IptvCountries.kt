@@ -5,9 +5,8 @@ package app.atlas.server.data
 // The list below is a static snapshot of the countries it covers, grouped the
 // way the picker shows them, so the screen needs no network call to render.
 //
-// The preset id is "iptv_<code>" and must match the rule in
-// core/live/iptv_country.go: a country that is dropped from iptv-org stops
-// resolving on both sides instead of 404ing at play time.
+// The preset id is "iptv_<code>" and must match the corresponding preset
+// identifier understood by the bundled server AAR.
 
 data class IptvCountry(
     val code: String,
